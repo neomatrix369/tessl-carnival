@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { skies } from './palette';
-import { season, skyAt, skyLook, timeOfDay } from './sky';
+import { season, skyAt, skyLook, timeOfDay, TIMES_OF_DAY } from './sky';
 
 describe('timeOfDay', () => {
   it('names each part of the day by the local hour', () => {
@@ -11,6 +11,14 @@ describe('timeOfDay', () => {
     expect(timeOfDay(15.75)).toBe('afternoon');
     expect(timeOfDay(18)).toBe('evening');
     expect(timeOfDay(22)).toBe('night');
+  });
+});
+
+describe('TIMES_OF_DAY', () => {
+  it('lists every time of day the sky has, once, from dawn to night', () => {
+    expect([...TIMES_OF_DAY].sort()).toEqual(Object.keys(skies).sort());
+    expect(TIMES_OF_DAY[0]).toBe('dawn');
+    expect(TIMES_OF_DAY.at(-1)).toBe('night');
   });
 });
 

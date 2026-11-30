@@ -18,6 +18,16 @@ export interface SkyLook {
 
 export const SEASONS = Object.keys(seasonWashes) as Season[];
 
+/** The times of day in the order a day goes through them. */
+export const TIMES_OF_DAY: TimeOfDay[] = [
+  'dawn',
+  'morning',
+  'noon',
+  'afternoon',
+  'evening',
+  'night',
+];
+
 /** The time of day at a local hour, 0 to 24, minutes as a fraction. */
 export function timeOfDay(hour: number): TimeOfDay {
   if (hour < 5) return 'night';

@@ -126,7 +126,7 @@ describe('shownConditions', () => {
 
   it("shows the visitor's own weather, season and temperature when nothing is chosen", () => {
     const shown = shownConditions(november, london, rain, {});
-    expect(shown).toMatchObject({ weather: 'Rain', season: 'autumn' });
+    expect(shown).toMatchObject({ weather: 'Rain', season: 'autumn', time: 'night' });
     expect(shown.celsius).toBeCloseTo(11.1, 1);
   });
 
@@ -134,13 +134,21 @@ describe('shownConditions', () => {
     expect(shownConditions(november, london, rain, { weather: 'Snow' })).toEqual({
       weather: 'Snow',
       season: 'autumn',
+      time: 'night',
       celsius: undefined,
     });
     expect(shownConditions(november, london, rain, { season: 'summer' })).toEqual({
       weather: 'Rain',
       season: 'summer',
+      time: 'night',
       celsius: undefined,
     });
+  });
+
+  it('shows a chosen time of day, and keeps the real temperature', () => {
+    const shown = shownConditions(november, london, rain, { time: 'noon' });
+    expect(shown).toMatchObject({ weather: 'Rain', season: 'autumn', time: 'noon' });
+    expect(shown.celsius).toBeCloseTo(11.1, 1);
   });
 
   it('turns the season round south of the equator', () => {

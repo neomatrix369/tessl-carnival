@@ -1,5 +1,5 @@
 import { toCelsius } from './midway/attire';
-import { season, timeOfDay, type Season } from './midway/sky';
+import { season, timeOfDay, type Season, type TimeOfDay } from './midway/sky';
 
 /** Where the visitor is, as near as their time zone says. */
 export interface Place {
@@ -15,16 +15,18 @@ export interface Weather {
   unit: string;
 }
 
-/** Weather and a season the visitor picked to try out, instead of their own. */
+/** Weather, a season and a time of day the visitor picked to try out, instead of their own. */
 export interface ChosenConditions {
   weather?: string;
   season?: Season;
+  time?: TimeOfDay;
 }
 
-/** What the midway draws: the chosen weather and season, or the visitor's own. */
+/** What the midway draws: the chosen weather, season and time of day, or the visitor's own. */
 export interface ShownConditions {
   weather?: string;
   season: Season;
+  time: TimeOfDay;
   /** The visitor's temperature in °C, only while nothing is chosen in its place. */
   celsius?: number;
 }
@@ -100,9 +102,10 @@ export function conditionsDetails(
 }
 
 /**
- * The weather and season the midway shows: what the visitor chose, or else
- * their own. The real temperature only counts while both are their own, so a
- * chosen season or weather dresses people for that, not for today.
+ * The weather, season and time of day the midway shows: what the visitor
+ * chose, or else their own. The real temperature only counts while the weather
+ * and season are their own, so a chosen season or weather dresses people for
+ * that, not for today.
  */
 export function shownConditions(
   now: Date,
@@ -114,6 +117,7 @@ export function shownConditions(
   return {
     weather: chosen.weather ?? weather?.name,
     season: chosen.season ?? season(now.getMonth(), place?.latitude),
+    time: chosen.time ?? timeOfDay(now.getHours() + now.getMinutes() / 60),
     celsius: own && weather ? toCelsius(weather.temperature, weather.unit) : undefined,
   };
 }
