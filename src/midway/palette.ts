@@ -55,4 +55,62 @@ export const palette = {
   pants: ['#2d3a6b', '#3b2a4f', '#5a4a3a'],
   bunting: [colors.stripeA, colors.accent, '#2b8ccc', colors.stripeB],
   balloons: [colors.stripeA, colors.accent, '#2b8ccc', colors.water, '#f59ac0'],
+  star: '#fff8e7',
+} as const;
+
+/**
+ * The sky at each time of day, and the wash of light laid over the whole map
+ * (none at noon). `palette.sky`, `skyHigh` and the clouds are the daytime ones.
+ */
+export const skies = {
+  night: {
+    skyHigh: '#0b0a2a',
+    sky: '#2a2466',
+    cloud: '#4a4680',
+    cloudShade: '#383468',
+    wash: 'rgba(16, 14, 60, 0.45)',
+  },
+  dawn: {
+    skyHigh: '#6a6fc4',
+    sky: '#f6a98a',
+    cloud: '#fcd9cc',
+    cloudShade: '#e9b3a6',
+    wash: 'rgba(250, 150, 120, 0.16)',
+  },
+  morning: {
+    skyHigh: '#4fb0e8',
+    sky: '#9fdcf2',
+    cloud: '#e4f6fd',
+    cloudShade: '#bfe4f4',
+    wash: 'rgba(255, 240, 200, 0.06)',
+  },
+  noon: {
+    skyHigh: palette.skyHigh,
+    sky: palette.sky,
+    cloud: palette.cloud,
+    cloudShade: palette.cloudShade,
+    wash: 'rgba(0, 0, 0, 0)',
+  },
+  afternoon: {
+    skyHigh: '#2f8fc8',
+    sky: '#7cc4e0',
+    cloud: '#f3e6c8',
+    cloudShade: '#dcc9a0',
+    wash: 'rgba(255, 200, 120, 0.08)',
+  },
+  evening: {
+    skyHigh: '#3b2a6b',
+    sky: '#f0845a',
+    cloud: '#f5b08f',
+    cloudShade: '#c97d6a',
+    wash: 'rgba(200, 90, 80, 0.24)',
+  },
+} as const;
+
+/** A wash of colour over the map for each season: blossom, sun, leaves and frost. */
+export const seasonWashes = {
+  spring: 'rgba(245, 154, 192, 0.08)',
+  summer: 'rgba(255, 220, 90, 0.06)',
+  autumn: 'rgba(214, 110, 30, 0.16)',
+  winter: 'rgba(225, 240, 255, 0.24)',
 } as const;

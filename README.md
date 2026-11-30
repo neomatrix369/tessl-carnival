@@ -68,8 +68,16 @@ building it, and come and find us to go further.
 ## The carnival
 
 The carnival is a small browser game. It ships with one game, the **water
-cannon**, and a midway you walk around: a sunny fairground with tents, rides and
+cannon**, and a midway you walk around: a fairground with tents, rides and
 a booth for every game. Empty booths say "coming soon" until a game fills them.
+
+The midway follows your own clock: its sky and light change through dawn,
+morning, noon, afternoon, evening and a starry night, and a wash over the map
+shows the season, turned round south of the equator. A badge at the top of the
+midway shows the date, the time, your location, the time of day, the weather and
+the season. The location is the city your browser's time zone names, and the
+weather and latitude come from [Open-Meteo](https://open-meteo.com/); if that
+can't be reached, the badge says "Unknown" for what it couldn't find.
 
 You grow your carnival by adding games through your factory. Each game lives in
 its own folder, and the midway finds it there, so a new game touches no shared

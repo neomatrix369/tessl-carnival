@@ -8,8 +8,17 @@ import {
   type BuildInfo,
 } from './build-info';
 import { applyTheme, bestScore, type CarnivalGame } from './carnival';
+import {
+  conditionsDetails,
+  lookUpPlace,
+  lookUpWeather,
+  placeFromTimeZone,
+  type Place,
+  type Weather,
+} from './conditions';
 import { registry } from './games';
 import { startMidway } from './midway/midway';
+import { skyAt } from './midway/sky';
 import type { BoothSlot } from './midway/world';
 import { carnivalLink, REPO_URL, shareLinks } from './share';
 
@@ -19,6 +28,34 @@ applyTheme();
 
 const app = document.querySelector<HTMLElement>('#app')!;
 let stop: (() => void) | undefined;
+
+const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const city = placeFromTimeZone(timeZone);
+/** Where the visitor is and their weather, once the lookups come back. */
+const conditions: { place?: Place; weather?: Weather } = {
+  place: city ? { name: city } : undefined,
+};
+const conditionsReady = lookUpPlace(timeZone, fetch).then(async (place) => {
+  conditions.place = place ?? conditions.place;
+  if (place?.latitude !== undefined && place.longitude !== undefined) {
+    conditions.weather = await lookUpWeather(place.latitude, place.longitude, fetch);
+  }
+});
+
+/** Fills the conditions badge with the date, time, place, weather and season. */
+function showConditions(badge: HTMLElement) {
+  const list = document.createElement('dl');
+  for (const row of conditionsDetails(new Date(), conditions.place, conditions.weather)) {
+    const pair = document.createElement('div');
+    const term = document.createElement('dt');
+    term.textContent = `${row.label}:`;
+    const detail = document.createElement('dd');
+    detail.textContent = row.value;
+    pair.append(term, detail);
+    list.append(pair);
+  }
+  badge.replaceChildren(list);
+}
 
 function bestText(game: CarnivalGame): string {
   const best = bestScore(game.id);
@@ -51,6 +88,7 @@ function renderMidway() {
         <h2>Booths</h2>
         <ul></ul>
       </nav>
+      <aside class="midway-conditions" aria-label="Date, time, place and weather"></aside>
       <div class="booth-card" aria-live="polite" hidden>
         <h2></h2>
         <p class="description"></p>
@@ -90,12 +128,21 @@ function renderMidway() {
     if (game) link.href = `#/play/${game.id}`;
   };
 
+  const badge = app.querySelector<HTMLElement>('.midway-conditions')!;
+  showConditions(badge);
+  void conditionsReady.then(() => badge.isConnected && showConditions(badge));
+  const clock = setInterval(() => showConditions(badge), 15_000);
+
   const midway = startMidway(app.querySelector('canvas')!, {
     games: registry.all(),
     onPlay: (gameId) => (location.hash = `#/play/${gameId}`),
     onReach: showBooth,
+    sky: () => skyAt(new Date(), conditions.place?.latitude),
   });
-  stop = midway.stop;
+  stop = () => {
+    clearInterval(clock);
+    midway.stop();
+  };
 }
 
 function renderGame(game: CarnivalGame) {
