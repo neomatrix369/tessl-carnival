@@ -174,8 +174,7 @@ kbd {
 }
 
 .midway-conditions {
-  max-width: 500px;
-  padding: 6px 12px;
+  padding: 4px 14px;
   font-size: 13px;
 }
 
@@ -208,8 +207,8 @@ kbd {
   justify-content: center;
   align-items: center;
   gap: 4px 10px;
-  margin-top: 6px;
-  padding-top: 6px;
+  margin-top: 4px;
+  padding-top: 4px;
   border-top: 1px solid color-mix(in srgb, var(--color-muted) 40%, transparent);
   color: var(--color-muted);
 }
