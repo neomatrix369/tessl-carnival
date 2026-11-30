@@ -464,11 +464,6 @@ kbd {
   white-space: nowrap;
 }
 
-.build-history summary code {
-  color: var(--color-accent);
-  font-weight: bold;
-}
-
 .build-history details[open] summary {
   margin-bottom: 8px;
   white-space: normal;
