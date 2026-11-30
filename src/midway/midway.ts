@@ -1,6 +1,7 @@
 import { palette, weatherColors } from './palette';
 import {
   archBounds,
+  archFoot,
   BOOTH_SIGN_HEIGHT,
   boothBounds,
   drawArch,
@@ -34,11 +35,15 @@ import { dress, type Attire } from './attire';
 import { skyAt, type SkyLook } from './sky';
 import {
   applyMatrix,
+  boxThrough,
   DEFAULT_VIEW,
   easeToDefault,
+  facingOnScreen,
   inputOnPlane,
   invertMatrix,
   isDefaultView,
+  standMatrix,
+  standScale,
   TILT_SPEED,
   TURN_SPEED,
   turnView,
@@ -70,6 +75,7 @@ import {
   type BoothSlot,
   type Point,
   type Prop,
+  type Walker,
 } from './world';
 
 export interface MidwayOptions {
@@ -105,7 +111,7 @@ const MOVE_KEYS: Record<string, [number, number]> = {
   KeyD: [1, 0],
 };
 const PLAY_KEYS = new Set(['KeyE', 'Enter', 'Space']);
-/** Keys that turn the plane ([ and ]) and tilt it (- and =). */
+/** Keys that turn the midway round ([ and ]) and tilt it (- and =). */
 const VIEW_KEYS: Record<string, [number, number]> = {
   BracketLeft: [-1, 0],
   BracketRight: [1, 0],
@@ -132,16 +138,16 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
   const map = layoutMidway(options.games.map((g) => g.id));
   const names = new Map(options.games.map((g) => [g.id, g.name]));
   const player = createWalker(returnTo ?? map.spawn);
-  // Booths and scenery never move, so work out where each one sits once.
-  const scenery: { depth: number; box: Box; booth?: BoothSlot; prop?: Prop; name: string }[] = [
+  // Booths and scenery never move, so work out where each one stands once.
+  const scenery: { foot: Point; box: Box; booth?: BoothSlot; prop?: Prop; name: string }[] = [
     ...map.booths.map((booth) => ({
-      depth: booth.x + booth.y + 2,
+      foot: toScreen(booth.x + 1, booth.y + 1),
       box: boothBounds(booth),
       booth,
       name: booth.gameId ? (names.get(booth.gameId) ?? booth.gameId) : 'Coming soon',
     })),
     ...map.props.map((prop) => ({
-      depth: prop.x + prop.y + (prop.w + prop.h) / 2,
+      foot: toScreen(prop.x + prop.w / 2, prop.y + prop.h / 2),
       box: propBounds(prop),
       prop,
       name: '',
@@ -149,7 +155,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
   ];
   const masts = floodlightSpots(map).map((spot) => ({
     spot,
-    depth: spot.x + spot.y,
+    foot: toScreen(spot.x, spot.y),
     box: floodlightBounds(spot),
   }));
   const strolls = strollTiles(map);
@@ -249,27 +255,30 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
   const onKeyUp = (event: KeyboardEvent) => keys.delete(event.code);
   const onBlur = () => keys.clear();
 
-  const toWorld = (event: PointerEvent): Point => {
+  /** Where something standing on the ground at `foot` is drawn, as last drawn. */
+  const stand = (foot: Point) => standMatrix(angle, toView, foot);
+  /** Where a pointer is, in view pixels. */
+  const toViewPoint = (event: PointerEvent): Point => {
     const box = canvas.getBoundingClientRect();
-    return applyMatrix(invertMatrix(toView), {
-      x: (event.clientX - box.left) / zoom,
-      y: (event.clientY - box.top) / zoom,
-    });
+    return { x: (event.clientX - box.left) / zoom, y: (event.clientY - box.top) / zoom };
   };
+  /** Where a pointer is on the ground, in world pixels. */
+  const toWorld = (event: PointerEvent): Point =>
+    applyMatrix(invertMatrix(toView), toViewPoint(event));
+  const inside = (point: Point, b: Box) =>
+    point.x >= b.left && point.x <= b.right && point.y >= b.top && point.y <= b.bottom;
+  // Booths and billboards stand up off the turned ground, so find them where
+  // they're drawn rather than on the ground.
   const boothAt = (point: Point) =>
-    map.booths
-      .filter((booth) => {
-        const b = boothBounds(booth);
-        return point.x >= b.left && point.x <= b.right && point.y >= b.top && point.y <= b.bottom;
-      })
-      .sort((a, b) => b.x + b.y - (a.x + a.y))[0];
+    scenery
+      .filter((item) => item.booth && inside(point, boxThrough(stand(item.foot), item.box)))
+      .sort((a, b) => applyMatrix(toView, b.foot).y - applyMatrix(toView, a.foot).y)[0]?.booth;
 
   const billboardAt = (point: Point) =>
-    map.props.some((prop) => {
-      if (prop.kind !== 'billboard') return false;
-      const b = propBounds(prop);
-      return point.x >= b.left && point.x <= b.right && point.y >= b.top && point.y <= b.bottom;
-    });
+    scenery.some(
+      (item) =>
+        item.prop?.kind === 'billboard' && inside(point, boxThrough(stand(item.foot), item.box)),
+    );
 
   const walkToBooth = (booth: BoothSlot) => {
     player.path = pathToBooth(map, player, booth) ?? [];
@@ -278,14 +287,14 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
 
   const onPointerDown = (event: PointerEvent) => {
     if (opening) return;
-    // A right-drag, or a drag with Shift held, turns and tilts the plane.
+    // A right-drag, or a drag with Shift held, turns and tilts the midway.
     if (event.button === 2 || event.shiftKey) {
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
       canvas.setPointerCapture(event.pointerId);
       event.preventDefault();
       return;
     }
-    const point = toWorld(event);
+    const point = toViewPoint(event);
     const booth = boothAt(point);
     if (!booth && billboardAt(point)) {
       window.open(DEVCON_URL, '_blank', 'noopener');
@@ -296,7 +305,8 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       else walkToBooth(booth);
       return;
     }
-    const path = findPath(map, player, toTile(point.x, point.y));
+    const ground = toWorld(event);
+    const path = findPath(map, player, toTile(ground.x, ground.y));
     if (path) {
       player.path = path;
       destination = path.at(-1);
@@ -312,14 +322,14 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       drag = { ...drag, x: event.clientX, y: event.clientY };
       return;
     }
-    const point = toWorld(event);
+    const point = toViewPoint(event);
     canvas.style.cursor = boothAt(point) || billboardAt(point) ? 'pointer' : 'default';
   };
 
   const onPointerUp = (event: PointerEvent) => {
     if (drag?.id === event.pointerId) drag = undefined;
   };
-  // The right button turns the plane, so it doesn't open the page's menu.
+  // The right button turns the midway, so it doesn't open the page's menu.
   const onContextMenu = (event: MouseEvent) => event.preventDefault();
 
   window.addEventListener('keydown', onKeyDown);
@@ -340,14 +350,15 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       const p = toScreen(from.x + 0.5, from.y + 0.5);
       floaters.push({
         x: p.x,
-        y: p.y - 24,
+        y: p.y,
+        rise: 24,
         age: 0,
         color: palette.balloons[Math.floor(Math.random() * palette.balloons.length)],
       });
     }
     for (const f of floaters) {
       f.age += dt;
-      f.y -= 22 * dt;
+      f.rise += 22 * dt;
     }
     floaters.splice(0, floaters.length, ...floaters.filter((f) => f.age < 6));
   };
@@ -446,7 +457,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     const toWorldPixels = () =>
       ctx.setTransform(k * m.a, k * m.b, k * m.c, k * m.d, k * m.e, k * m.f);
     toWorldPixels();
-    drawField(ctx, visible);
+    drawField(ctx, visible, angle.yaw !== 0);
     if (ground) {
       const bounds = groundBounds(map);
       if (ground.scale === k && isDefaultView(angle)) {
@@ -470,6 +481,11 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       }
     }
 
+    // Turned, the front hedge no longer stands in front of everything, so it
+    // lies with the rest of the ground.
+    const turned = !isDefaultView(angle);
+    if (turned) drawFrontHedge(ctx, map);
+
     if (destination && player.path.length > 0) {
       const p = toScreen(Math.floor(destination.x) + 0.5, Math.floor(destination.y) + 0.5);
       const pulse = 1 + Math.sin(t * 6) * 0.15;
@@ -480,15 +496,31 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       ctx.stroke();
     }
 
+    // Everything standing on the ground is drawn upright, in view pixels,
+    // where its spot on the ground lands, nearest last.
+    const height = standScale(angle.pitch);
+    const depthOf = (foot: Point) => applyMatrix(m, foot).y;
+    const standing = (matrix: Matrix, paint: () => void) => {
+      ctx.setTransform(
+        k * matrix.a,
+        k * matrix.b,
+        k * matrix.c,
+        k * matrix.d,
+        k * matrix.e,
+        k * matrix.f,
+      );
+      paint();
+    };
+
     // Anything drawn in front of the player fades, so they never get lost.
-    const feet = toScreen(player.x, player.y);
-    const playerDepth = player.x + player.y;
+    const feet = applyMatrix(m, toScreen(player.x, player.y));
+    const playerDepth = feet.y;
     const hidesPlayer = (box: Box, depth: number) =>
       depth > playerDepth &&
       box.left < feet.x + 6 &&
       box.right > feet.x - 6 &&
       box.top < feet.y &&
-      box.bottom > feet.y - 30;
+      box.bottom > feet.y - 30 * height;
     const faded = (box: Box, depth: number, paint: () => void) => {
       if (!hidesPlayer(box, depth)) return paint();
       ctx.globalAlpha = 0.4;
@@ -498,53 +530,69 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
 
     // Only draw (and so only animate) what's on screen.
     const onScreen = (box: Box) =>
-      box.right > visible.left &&
-      box.left < visible.right &&
-      box.bottom > visible.top &&
-      box.top < visible.bottom;
+      box.right > 0 && box.left < view.w && box.bottom > 0 && box.top < view.h;
     const walkerBox = (w: Point): Box => {
       const p = toScreen(w.x, w.y);
       return { left: p.x - 10, right: p.x + 10, top: p.y - 40, bottom: p.y + 4 };
     };
+    const onScreenWalker = (w: Walker): Walker => {
+      const facing = facingOnScreen(angle, w.facing === 'back', w.flipped);
+      return { ...w, facing: facing.back ? 'back' : 'front', flipped: facing.flipped };
+    };
 
     type Drawable = { depth: number; box: Box; draw: () => void };
-    const drawables: Drawable[] = [
-      ...visitors.map((v) => ({
-        depth: v.x + v.y,
-        box: walkerBox(v),
-        draw: () => drawWalker(ctx, v, dressed(visitorLook(v.look), v.look)),
-      })),
-      {
-        depth: playerDepth,
-        box: walkerBox(player),
-        draw: () => drawWalker(ctx, player, dressed(PLAYER_LOOK, 0), true, t),
-      },
-    ];
-    for (const item of scenery) {
-      if (!onScreen(item.box)) continue;
-      const { depth, box, booth, prop, name } = item;
+    const drawables: Drawable[] = [];
+    /** Adds something standing at `foot`, whose box in world pixels is `box`. */
+    const add = (foot: Point, box: Box, paint: () => void, fades = true, depth = depthOf(foot)) => {
+      const matrix = stand(foot);
+      const shown = boxThrough(matrix, box);
+      if (!onScreen(shown)) return;
+      drawables.push({
+        depth,
+        box: shown,
+        draw: () => standing(matrix, () => (fades ? faded(shown, depth, paint) : paint())),
+      });
+    };
+    for (const v of visitors) {
+      const foot = toScreen(v.x, v.y);
+      add(
+        foot,
+        walkerBox(v),
+        () => drawWalker(ctx, onScreenWalker(v), dressed(visitorLook(v.look), v.look)),
+        false,
+      );
+    }
+    add(
+      toScreen(player.x, player.y),
+      walkerBox(player),
+      () => drawWalker(ctx, onScreenWalker(player), dressed(PLAYER_LOOK, 0), true, t),
+      false,
+    );
+    for (const { foot, box, booth, prop, name } of scenery) {
       const paint = booth
         ? () => drawBooth(ctx, booth, name, t, booth === inReach)
         : () => drawProp(ctx, prop!, t);
-      drawables.push({ depth, box, draw: () => faded(box, depth, paint) });
+      add(foot, box, paint);
     }
-    for (const mast of masts) {
-      const { spot, depth, box } = mast;
-      drawables.push({
-        depth,
-        box,
-        draw: () => faded(box, depth, () => drawFloodlight(ctx, spot, lights.brightness)),
-      });
+    for (const { spot, foot, box } of masts)
+      add(foot, box, () => drawFloodlight(ctx, spot, lights.brightness));
+    // In the usual view the front hedge and the gate stand in front of
+    // everything; turned, the gate takes its place among the rest.
+    if (turned) add(archFoot(map), archBounds(map), () => drawArch(ctx, map, t));
+    drawables.sort((a, b) => a.depth - b.depth).forEach((d) => d.draw());
+    if (!turned) {
+      toWorldPixels();
+      drawFrontHedge(ctx, map);
+      const gate = boxThrough(m, archBounds(map));
+      if (onScreen(gate)) faded(gate, Infinity, () => drawArch(ctx, map, t));
     }
-    drawables
-      .filter((d) => onScreen(d.box))
-      .sort((a, b) => a.depth - b.depth)
-      .forEach((d) => d.draw());
 
-    drawFrontHedge(ctx, map);
-    if (onScreen(archBounds(map))) faded(archBounds(map), Infinity, () => drawArch(ctx, map, t));
-    drawBunting(ctx, map, t, visible);
-    drawFloaters(ctx, floaters);
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    drawBunting(ctx, map, t, { left: 0, right: view.w, top: 0, bottom: view.h }, (x, y, z) => {
+      const p = applyMatrix(m, toScreen(x, y));
+      return [p.x, p.y - z * height];
+    });
+    for (const f of floaters) standing(stand(f), () => drawFloaters(ctx, [f]));
 
     // The light of the time of day and the season, over everything.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -577,7 +625,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     if (inReach?.gameId) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const c = toScreen(inReach.x + 1, inReach.y + 1);
-      const at = applyMatrix(toView, { x: c.x, y: c.y - BOOTH_SIGN_HEIGHT - 46 });
+      const at = applyMatrix(stand(c), { x: c.x, y: c.y - BOOTH_SIGN_HEIGHT - 46 });
       label(ctx, 'Press E to play', at.x * zoom, at.y * zoom);
     }
   };
