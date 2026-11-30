@@ -142,3 +142,8 @@ export const floodlightColors = {
   lightSoft: 'rgba(255, 228, 170, 0.45)',
   fade: 'rgba(255, 228, 170, 0)',
 } as const;
+
+/** The floodlights' warm light at `strength`, 0 to 1, for shading a pool of it. */
+export function floodlightLightAt(strength: number): string {
+  return `rgba(255, 228, 170, ${Math.round(strength * 1000) / 1000})`;
+}

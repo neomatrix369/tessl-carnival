@@ -99,8 +99,9 @@ you can see: they're off in daylight, part way up at dawn and in the evening,
 and full at night. Fog, heavy rain or snow turn them up, even by day. Each mast's
 lamps burn white with a glare round them and throw a beam in toward the middle,
 faint in clear air and plainer in fog, rain or snow. The beams lay pools of warm
-light on the ground that meet in the middle and fall off toward the hedge, so
-the field round the carnival stays dark. The same badge ends by saying whether
+light on the ground that meet in the middle and fade out the way real light
+does, dimming with distance and with the slant it lands at, so the beams alone
+decide where the light reaches and the field beyond them stays dark. The same badge ends by saying whether
 the floodlights are on and how bright they are.
 
 You grow your carnival by adding games through your factory. Each game lives in

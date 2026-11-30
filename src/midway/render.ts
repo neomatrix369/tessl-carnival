@@ -1,7 +1,7 @@
 import { canvasFont, theme } from '../carnival';
 import bannerUrl from './aidevcon-banner.png';
-import { floodlightAim } from './floodlights';
-import { floodlightColors, palette, weatherColors } from './palette';
+import { floodlightAim, groundLightStops } from './floodlights';
+import { floodlightColors, floodlightLightAt, palette, weatherColors } from './palette';
 import type { Particle, WeatherLook } from './weather';
 import {
   CART_KINDS,
@@ -1866,8 +1866,6 @@ export function drawWeather(
 
 /** How high a floodlight's lamps sit. */
 const FLOODLIGHT_HEIGHT = 84;
-/** How high the light reaches up the tents and rides, so it lights them too. */
-const LIT_HEIGHT = 70;
 
 /** A floodlight's bounds, for depth sorting and skipping it off screen. */
 export function floodlightBounds(spot: Point): Box {
@@ -1929,9 +1927,9 @@ function glow(ctx: Ctx, x: number, y: number, radius: number, stops: [number, st
  * The floodlights' light, drawn over the time of day's wash, in world pixels.
  * Each mast's lamps throw a beam in toward the middle, faint in clear air
  * and plainer in `haze` (0 to 1: fog, rain or snow), that lays a pool of
- * light on the ground, bright under the beam and falling off to the edges.
- * A dim spill lights the rest of the midway, clipped so the field outside
- * stays dark, and the lamps themselves burn white with a glare round them.
+ * light on the ground, bright under the beam and fading out past it as real
+ * light does (see `groundLight`). Nothing else lights the midway, so there's
+ * no edge but the beams', and the lamps themselves burn white with a glare.
  */
 export function drawFloodlightGlow(
   ctx: Ctx,
@@ -1941,45 +1939,32 @@ export function drawFloodlightGlow(
   haze = 0,
 ) {
   if (brightness <= 0) return;
-  const { width: w, height: h } = map;
   const lamps = spots.map((spot) => {
     const [x, y] = at(spot.x, spot.y, FLOODLIGHT_HEIGHT + 6);
     const aim = floodlightAim(spot, map);
     const [px, py] = at(aim.point.x, aim.point.y);
-    return { x, y, px, py, rx: aim.radius * ISO_RX, ry: aim.radius * ISO_RY };
+    const reach = Math.hypot(aim.point.x - spot.x, aim.point.y - spot.y);
+    const stops = groundLightStops(reach, aim.radius);
+    return { x, y, px, py, rx: aim.radius * ISO_RX, ry: aim.radius * ISO_RY, stops };
   });
 
-  // The midway's ground and everything standing on it, up to LIT_HEIGHT.
-  const area: Pt[] = [
-    at(0, h, LIT_HEIGHT),
-    at(0, 0, LIT_HEIGHT),
-    at(w, 0, LIT_HEIGHT),
-    at(w, 0),
-    at(w, h),
-    at(0, h),
-  ];
+  // The pools on the ground: round in the world, so squashed on screen. Each
+  // fades out the way the lamps' light does, so the beams alone set how far
+  // the light reaches and what shape it lands in, hedge or no hedge.
   ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(area[0][0], area[0][1]);
-  for (const [px, py] of area.slice(1)) ctx.lineTo(px, py);
-  ctx.closePath();
-  ctx.clip();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = 0.07 * brightness;
-  ctx.fillStyle = floodlightColors.light;
-  ctx.fill();
-
-  // The pools on the ground: round in the world, so squashed on screen.
-  for (const { px, py, rx, ry } of lamps) {
+  for (const { px, py, rx, ry, stops } of lamps) {
     ctx.save();
     ctx.translate(px, py);
     ctx.scale(1, ry / rx);
     ctx.globalAlpha = 0.3 * brightness;
-    glow(ctx, 0, 0, rx, [
-      [0, floodlightColors.light],
-      [0.35, floodlightColors.lightSoft],
-      [1, floodlightColors.fade],
-    ]);
+    glow(
+      ctx,
+      0,
+      0,
+      rx,
+      stops.map(([at, strength]) => [at, floodlightLightAt(strength)]),
+    );
     ctx.restore();
   }
   ctx.restore();
