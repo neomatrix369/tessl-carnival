@@ -10,6 +10,8 @@ export interface BuildInfo {
   commitDate?: string;
   /** First line of that commit's message. */
   subject?: string;
+  /** What the change does, in words: the pull request's title when it was a merge. */
+  title?: string;
   branch?: string;
   /** True when the build had uncommitted changes on top of `sha`. */
   dirty: boolean;
@@ -23,11 +25,13 @@ export interface BuildInfo {
   history: Change[];
 }
 
-/** One earlier change on the branch: a commit, when it was made and its message. */
+/** One earlier change on the branch: a commit, when it was made, its message and its title. */
 export interface Change {
   sha: string;
   commitDate: string;
   subject: string;
+  /** What the change does, in words, from `changeTitle`. */
+  title: string;
 }
 
 /** How many earlier changes the build panel lists. */
@@ -65,10 +69,12 @@ export function collectBuildInfo(
           actor: env.GITHUB_ACTOR || undefined,
         }
       : undefined;
+  const subject = sha ? git(`log -1 --format=%s ${sha}`) : undefined;
   return {
     sha,
     commitDate: sha ? git(`log -1 --format=%cI ${sha}`) : undefined,
-    subject: sha ? git(`log -1 --format=%s ${sha}`) : undefined,
+    subject,
+    title: subject ? changeTitle(subject, git(`log -1 --format=%b ${sha}`)) : undefined,
     branch: env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || git('rev-parse --abbrev-ref HEAD'),
     dirty: !run && Boolean(git('status --porcelain')),
     builtAt: now.toISOString(),
@@ -79,22 +85,55 @@ export function collectBuildInfo(
 }
 
 const FIELD = '\x1f';
+const RECORD = '\x1e';
 
 /**
  * The `git log` arguments for the changes before `sha`. `--first-parent`
  * keeps each merged pull request as one change, not the commits inside it.
+ * Each change ends with a record separator, since its body can span lines.
  */
 export function historyArgs(sha: string): string {
-  return `log --first-parent --skip=1 -n ${HISTORY_LENGTH} --format=%H%x1f%cI%x1f%s ${sha}`;
+  return `log --first-parent --skip=1 -n ${HISTORY_LENGTH} --format=%H%x1f%cI%x1f%s%x1f%b%x1e ${sha}`;
 }
 
-/** Reads the output of `historyArgs` into changes, skipping lines it can't read. */
+/** Reads the output of `historyArgs` into changes, skipping records it can't read. */
 export function parseHistory(log: string | undefined): Change[] {
   return (log ?? '')
-    .split('\n')
-    .map((line) => line.split(FIELD))
-    .filter((fields) => fields.length === 3 && /^[0-9a-f]{7,}$/.test(fields[0]))
-    .map(([sha, commitDate, subject]) => ({ sha, commitDate, subject }));
+    .split(RECORD)
+    .map((record) => record.trim().split(FIELD))
+    .filter((fields) => fields.length === 4 && /^[0-9a-f]{7,}$/.test(fields[0]))
+    .map(([sha, commitDate, subject, body]) => ({
+      sha,
+      commitDate,
+      subject,
+      title: changeTitle(subject, body),
+    }));
+}
+
+const MERGE = /^Merge pull request #(\d+) from \S+$/;
+const TRAILER = /^[\w-]+-by: /i;
+
+/**
+ * What a change does, in words, for the build panel. A merged pull request's
+ * commit message only names its number and branch, so its title comes from
+ * the message's body, where GitHub puts the pull request's title. Issue and
+ * pull request numbers and a `fix(ci):` style prefix are left for the details.
+ */
+export function changeTitle(subject: string, body?: string): string {
+  const merge = subject.match(MERGE);
+  const line = merge
+    ? body
+        ?.split('\n')
+        .map((l) => l.trim())
+        .find((l) => l && !TRAILER.test(l))
+    : subject;
+  if (!line) return `Pull request #${merge![1]}`;
+  const words = line
+    .replace(/^#\d+:\s*/, '')
+    .replace(/\s*\(#\d+\)$/, '')
+    .replace(/^\w+(\([\w-]+\))?!?:\s+/, '')
+    .trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : line;
 }
 
 /** The issue and pull request numbers a commit message names, like #12. */
@@ -142,6 +181,7 @@ export function changeDetails(
 export function buildDetails(info: BuildInfo): BuildDetail[] {
   const repo = info.repoUrl;
   const rows = changeDetails(info, repo, info.dirty);
+  if (info.title) rows.unshift({ label: 'Change', value: info.title });
   if (info.branch) {
     rows.push({
       label: 'Branch',
