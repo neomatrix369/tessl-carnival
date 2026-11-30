@@ -1,15 +1,19 @@
 /**
  * The angle the midway is seen from. The map is drawn flat in isometric
- * screen pixels; the view turns that flat plane round (yaw) and tilts it
- * between a top-down view and a low side-on view (pitch). It never tilts past
- * side-on, so nobody sees the midway from underneath. The booths and people
- * are drawn flat on the plane, so it turns no further than MAX_YAW either way:
- * any further and their signs would read upside down.
+ * screen pixels; the view turns the ground all the way round (yaw) and tilts
+ * it between a straight-down view and a low side-on view (pitch). It never
+ * tilts past side-on, so nobody sees the midway from underneath.
+ *
+ * Booths, props and people stand up off the ground rather than lie on it:
+ * each one is drawn upright where its spot on the turned ground lands (see
+ * standMatrix), so its signs read the right way up from every side, and it
+ * gets shorter as the view tilts toward straight down.
  *
  * `pitch` is how tall the ground looks against its width: 0.5 is the usual
  * isometric view, 1 looks straight down and MIN_PITCH is nearly side-on.
  */
 
+import type { Box } from './render';
 import type { Point } from './world';
 
 export interface View {
@@ -22,7 +26,8 @@ export interface View {
 export const DEFAULT_VIEW: View = { yaw: 0, pitch: 0.5 };
 export const MIN_PITCH = 0.2;
 export const MAX_PITCH = 1;
-export const MAX_YAW = Math.PI / 3;
+/** How tall things standing on the ground still look, against the usual view, from straight above. */
+export const MIN_STAND = 0.35;
 /** Radians per second the turn keys turn the plane. */
 export const TURN_SPEED = 1.6;
 /** Pitch per second the tilt keys tilt it. */
@@ -40,10 +45,19 @@ export interface Matrix {
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
-/** Turns and tilts a view, keeping it between top-down and side-on, and within MAX_YAW. */
+/** An angle in radians, wrapped into -PI to PI. */
+function wrap(angle: number): number {
+  const turns = Math.round(angle / (Math.PI * 2));
+  return angle - turns * Math.PI * 2;
+}
+
+/**
+ * Turns and tilts a view. It turns all the way round, as often as asked, and
+ * tilts between straight down and side-on.
+ */
 export function turnView(view: View, yaw: number, pitch: number): View {
   return {
-    yaw: clamp(view.yaw + yaw, -MAX_YAW, MAX_YAW),
+    yaw: wrap(view.yaw + yaw),
     pitch: clamp(view.pitch + pitch, MIN_PITCH, MAX_PITCH),
   };
 }
@@ -52,9 +66,12 @@ export function isDefaultView(view: View): boolean {
   return view.yaw === DEFAULT_VIEW.yaw && view.pitch === DEFAULT_VIEW.pitch;
 }
 
-/** Moves a view toward the usual one, by `ease` (0 to 1), snapping once it's close. */
+/**
+ * Moves a view toward the usual one, by `ease` (0 to 1), the short way round,
+ * snapping once it's close.
+ */
 export function easeToDefault(view: View, ease: number): View {
-  const yaw = view.yaw + (DEFAULT_VIEW.yaw - view.yaw) * ease;
+  const yaw = wrap(view.yaw + wrap(DEFAULT_VIEW.yaw - view.yaw) * ease);
   const pitch = view.pitch + (DEFAULT_VIEW.pitch - view.pitch) * ease;
   const close =
     Math.abs(yaw - DEFAULT_VIEW.yaw) < 0.01 && Math.abs(pitch - DEFAULT_VIEW.pitch) < 0.005;
@@ -85,6 +102,61 @@ export function viewMatrix(view: View, center: Point, screen: Point): Matrix {
     e: screen.x - (a * center.x + c * center.y),
     f: screen.y - (b * center.x + d * center.y),
   };
+}
+
+/**
+ * How tall things standing on the ground look at a pitch, against the usual
+ * view: shorter as the view tilts toward straight down, and taller toward
+ * side-on, but never shorter than MIN_STAND, so they stay in sight from above.
+ */
+export function standScale(pitch: number): number {
+  const height = (p: number) => Math.sqrt(1 - Math.min(1, p * p));
+  return Math.max(MIN_STAND, height(pitch) / height(DEFAULT_VIEW.pitch));
+}
+
+/**
+ * The transform for drawing something that stands on the ground at `foot`
+ * (in world pixels), such as a booth or a person, given the ground's
+ * transform `ground` from viewMatrix. It moves the drawing to where `foot`
+ * lands on the turned and tilted ground, upright, and shortens it by
+ * standScale. In the usual view it is the same as `ground`.
+ */
+export function standMatrix(view: View, ground: Matrix, foot: Point): Matrix {
+  const at = applyMatrix(ground, foot);
+  const scale = standScale(view.pitch);
+  return { a: 1, b: 0, c: 0, d: scale, e: at.x - foot.x, f: at.y - scale * foot.y };
+}
+
+/** The box a box ends up in through a matrix that only moves and scales, such as standMatrix's. */
+export function boxThrough(m: Matrix, box: Box): Box {
+  const a = applyMatrix(m, { x: box.left, y: box.top });
+  const b = applyMatrix(m, { x: box.right, y: box.bottom });
+  return {
+    left: Math.min(a.x, b.x),
+    right: Math.max(a.x, b.x),
+    top: Math.min(a.y, b.y),
+    bottom: Math.max(a.y, b.y),
+  };
+}
+
+/**
+ * Which way a walker faces on screen once the ground is turned. `back` and
+ * `flipped` say which way it faces on the unturned ground: away from the
+ * viewer, and toward screen-left.
+ */
+export function facingOnScreen(
+  view: View,
+  back: boolean,
+  flipped: boolean,
+): { back: boolean; flipped: boolean } {
+  // Back on the top-down plane, turn it, and see which way it points on screen.
+  const x = flipped ? -1 : 1;
+  const y = (back ? -1 : 1) / DEFAULT_VIEW.pitch;
+  const cos = Math.cos(view.yaw);
+  const sin = Math.sin(view.yaw);
+  const sx = cos * x - sin * y;
+  const sy = sin * x + cos * y;
+  return { back: sy < 0, flipped: sx < 0 };
 }
 
 export function applyMatrix(m: Matrix, p: Point): Point {

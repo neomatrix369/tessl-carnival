@@ -146,7 +146,7 @@ function renderMidway() {
       <p class="midway-help">
         <kbd>WASD</kbd> or <kbd>arrows</kbd> to walk, or click where you want to go.
         <kbd>E</kbd> to play.
-        <kbd>[</kbd> <kbd>]</kbd> to turn, <kbd>-</kbd> <kbd>=</kbd> to tilt, or right-drag.
+        <kbd>[</kbd> <kbd>]</kbd> to turn all the way round, <kbd>-</kbd> <kbd>=</kbd> to tilt, or right-drag.
         <kbd>0</kbd> to reset.
       </p>
       <p class="midway-credit">

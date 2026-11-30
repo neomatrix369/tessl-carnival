@@ -256,12 +256,17 @@ export function groundBounds(map: MidwayMap): Box {
   };
 }
 
-/** The open field round the midway, filling the view from the horizon down. */
-export function drawField(ctx: Ctx, view: Box) {
+/**
+ * The open field round the midway, filling the view from the horizon down,
+ * or, with `everywhere`, filling all of it, for when the midway is turned and
+ * the horizon could be on any side.
+ */
+export function drawField(ctx: Ctx, view: Box, everywhere = false) {
+  const horizon = everywhere ? Math.min(HORIZON, view.top - 6) : HORIZON;
   ctx.fillStyle = palette.haze;
-  ctx.fillRect(view.left, HORIZON, view.right - view.left, 6);
+  ctx.fillRect(view.left, horizon, view.right - view.left, 6);
   ctx.fillStyle = palette.grass;
-  ctx.fillRect(view.left, HORIZON + 6, view.right - view.left, Math.max(0, view.bottom - HORIZON));
+  ctx.fillRect(view.left, horizon + 6, view.right - view.left, Math.max(0, view.bottom - horizon));
 }
 
 /**
@@ -1289,11 +1294,21 @@ function buntingPole(ctx: Ctx, prop: Prop) {
   knob(ctx, x, y - POLE_HEIGHT - 1);
 }
 
-/** Bunting between the poles, skipping any strung outside the view. */
-export function drawBunting(ctx: Ctx, map: MidwayMap, t: number, view: Box) {
+/**
+ * Bunting between the poles, skipping any strung outside the view. `place`
+ * says where a tile position `z` pixels up is drawn, for when the midway is
+ * turned; it defaults to the usual view.
+ */
+export function drawBunting(
+  ctx: Ctx,
+  map: MidwayMap,
+  t: number,
+  view: Box,
+  place: (x: number, y: number, z: number) => Pt = at,
+) {
   map.bunting.forEach(([a, b], n) => {
-    const p = at(a.x + 0.5, a.y + 0.5, POLE_HEIGHT - 2);
-    const q = at(b.x + 0.5, b.y + 0.5, POLE_HEIGHT - 2);
+    const p = place(a.x + 0.5, a.y + 0.5, POLE_HEIGHT - 2);
+    const q = place(b.x + 0.5, b.y + 0.5, POLE_HEIGHT - 2);
     if (Math.max(p[0], q[0]) < view.left || Math.min(p[0], q[0]) > view.right) return;
     if (Math.max(p[1], q[1]) + 20 < view.top || Math.min(p[1], q[1]) > view.bottom) return;
     const sag = Math.hypot(q[0] - p[0], q[1] - p[1]) * 0.12;
@@ -1704,6 +1719,11 @@ export function archBounds(map: MidwayMap): Box {
   return { left: left.x, right: right.x, top: right.y - ARCH_HEIGHT - 26, bottom: left.y };
 }
 
+/** The spot on the ground under the middle of the gate. */
+export function archFoot(map: MidwayMap): Point {
+  return toScreen(map.avenueX + (ARCH_LEFT + ARCH_RIGHT + 0.26) / 2, map.height - 0.75);
+}
+
 export function drawArch(ctx: Ctx, map: MidwayMap, t: number) {
   const y = map.height - 0.75;
   const left = map.avenueX + ARCH_LEFT;
@@ -1779,8 +1799,11 @@ export function drawCloud(
 }
 
 export interface Floater {
+  /** The spot on the ground it was let go over, in world pixels. */
   x: number;
   y: number;
+  /** How far above that spot it has floated. */
+  rise: number;
   age: number;
   color: string;
 }
@@ -1790,14 +1813,15 @@ export function drawFloaters(ctx: Ctx, floaters: readonly Floater[]) {
   for (const f of floaters) {
     ctx.globalAlpha = Math.max(0, Math.min(1, 6 - f.age));
     const sway = Math.sin(f.age * 2) * 3;
+    const y = f.y - f.rise;
     ctx.strokeStyle = palette.metalShade;
     ctx.lineWidth = 0.8;
     ctx.beginPath();
-    ctx.moveTo(f.x + sway, f.y + 7);
-    ctx.quadraticCurveTo(f.x + sway - 3, f.y + 13, f.x + sway, f.y + 18);
+    ctx.moveTo(f.x + sway, y + 7);
+    ctx.quadraticCurveTo(f.x + sway - 3, y + 13, f.x + sway, y + 18);
     ctx.stroke();
-    oval(ctx, f.x + sway, f.y, 5, 6.5, f.color);
-    oval(ctx, f.x + sway - 1.8, f.y - 2.5, 1.4, 2, 'rgba(255,255,255,0.6)');
+    oval(ctx, f.x + sway, y, 5, 6.5, f.color);
+    oval(ctx, f.x + sway - 1.8, y - 2.5, 1.4, 2, 'rgba(255,255,255,0.6)');
   }
   ctx.globalAlpha = 1;
 }

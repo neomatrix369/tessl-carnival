@@ -118,10 +118,11 @@ session with a different carnival.
 3. **Play** at your Pages link,
    `https://<your-username>.github.io/tessl-carnival/`. Walk up to the water
    cannon booth and press **E**. Walk with WASD or the arrow keys, or click
-   where you want to go. Turn the midway with **[** and **]**, tilt it
-   between a top-down and a side-on view with **-** and **=**, or drag with
-   the right mouse button (or with Shift held). **0** puts it back. Opening a
-   game turns the midway back to its usual view first.
+   where you want to go. Walk round the midway to see it from any side with
+   **[** and **]**, tilt it between a straight-down and a side-on view with
+   **-** and **=**, or drag with the right mouse button (or with Shift held).
+   Booths and people stay upright from every side. **0** puts it back.
+   Opening a game turns the midway back to its usual view first.
 
 Every merge to `main` redeploys your carnival, so your factory's work shows up
 at the same link. To see which change is live, click the **Build** badge in the
