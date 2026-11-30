@@ -1694,15 +1694,21 @@ export interface Cloud {
   speed: number;
 }
 
-export function drawCloud(ctx: Ctx, x: number, y: number, size: number) {
-  ctx.fillStyle = palette.cloud;
+export function drawCloud(
+  ctx: Ctx,
+  x: number,
+  y: number,
+  size: number,
+  colors: { cloud: string; cloudShade: string } = palette,
+) {
+  ctx.fillStyle = colors.cloud;
   ctx.beginPath();
   ctx.roundRect(x - 30 * size, y - 8 * size, 60 * size, 12 * size, 6 * size);
   ctx.arc(x - 14 * size, y - 8 * size, 11 * size, 0, Math.PI * 2);
   ctx.arc(x + 4 * size, y - 13 * size, 15 * size, 0, Math.PI * 2);
   ctx.arc(x + 20 * size, y - 6 * size, 9 * size, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = palette.cloudShade;
+  ctx.fillStyle = colors.cloudShade;
   ctx.beginPath();
   ctx.roundRect(x - 30 * size, y, 60 * size, 4 * size, 2 * size);
   ctx.fill();

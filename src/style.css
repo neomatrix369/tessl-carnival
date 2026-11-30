@@ -99,6 +99,7 @@ body[data-view='midway'] main {
 .midway-help,
 .midway-guide,
 .midway-credit,
+.midway-conditions,
 .booth-card {
   position: absolute;
   margin: 0;
@@ -151,6 +152,39 @@ kbd {
   background: var(--color-surface);
   color: var(--color-text);
   font-family: inherit;
+  font-weight: bold;
+}
+
+.midway-conditions {
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(440px, calc(100vw - 520px));
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.midway-conditions dl {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 14px;
+  margin: 0;
+}
+
+.midway-conditions div {
+  display: flex;
+  gap: 4px;
+}
+
+.midway-conditions dt {
+  color: var(--color-muted);
+}
+
+.midway-conditions dd {
+  margin: 0;
+  color: var(--color-text);
   font-weight: bold;
 }
 
@@ -243,6 +277,24 @@ kbd {
 
 .play[hidden] {
   display: none;
+}
+
+@media (max-width: 960px) {
+  .midway-conditions {
+    top: auto;
+    bottom: 16px;
+    left: 16px;
+    max-width: calc(100vw - 32px);
+    transform: none;
+  }
+
+  .midway-conditions dl {
+    justify-content: flex-start;
+  }
+
+  .midway-help {
+    bottom: 76px;
+  }
 }
 
 @media (max-width: 720px) {

@@ -24,6 +24,7 @@ import {
   type Floater,
   type GroundLayer,
 } from './render';
+import { skyAt, type SkyLook } from './sky';
 import {
   boothInReach,
   createVisitors,
@@ -49,6 +50,8 @@ export interface MidwayOptions {
   onPlay(gameId: string): void;
   /** Called whenever the booth in reach changes. */
   onReach(booth: BoothSlot | undefined): void;
+  /** The sky to draw, checked every frame. Defaults to the local time's. */
+  sky?(): SkyLook;
 }
 
 export interface MidwayControls {
@@ -104,6 +107,11 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     y: Math.random(),
     size: 0.7 + Math.random() * 0.6,
     speed: 3 + Math.random() * 4,
+  }));
+  const stars = Array.from({ length: 60 }, () => ({
+    x: Math.random(),
+    y: Math.random(),
+    size: 0.5 + Math.random(),
   }));
   const floaters: Floater[] = [];
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -265,10 +273,18 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const horizon = (HORIZON - camera.y) * zoom;
     const sky = ctx.createLinearGradient(0, horizon - 260 * zoom, 0, horizon);
-    sky.addColorStop(0, palette.skyHigh);
-    sky.addColorStop(1, palette.sky);
+    const look = options.sky?.() ?? skyAt(new Date());
+    sky.addColorStop(0, look.skyHigh);
+    sky.addColorStop(1, look.sky);
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, canvas.clientWidth, Math.max(0, horizon + 2));
+    if (look.stars) {
+      ctx.fillStyle = palette.star;
+      for (const star of stars) {
+        const y = star.y * (horizon - 20 * zoom);
+        if (y > 0) ctx.fillRect(star.x * canvas.clientWidth, y, star.size * 2, star.size * 2);
+      }
+    }
 
     ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, 0, 0);
     const span = view.w + 200;
@@ -278,7 +294,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
           span) -
         100;
       const y = HORIZON - camera.y - 50 - cloud.y * 100;
-      drawCloud(ctx, x, y, cloud.size);
+      drawCloud(ctx, x, y, cloud.size, look);
     }
 
     // Snap the camera to whole device pixels so the pre-drawn ground stays crisp.
@@ -377,6 +393,13 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     if (onScreen(archBounds(map))) faded(archBounds(map), Infinity, () => drawArch(ctx, map, t));
     drawBunting(ctx, map, t, visible);
     drawFloaters(ctx, floaters);
+
+    // The light of the time of day and the season, over everything.
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const wash of [look.wash, look.seasonWash]) {
+      ctx.fillStyle = wash;
+      ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+    }
 
     // The prompt over the booth in reach, at full resolution.
     if (inReach?.gameId) {
