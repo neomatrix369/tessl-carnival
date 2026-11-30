@@ -1,6 +1,6 @@
 import { canvasFont, theme } from '../carnival';
 import bannerUrl from './aidevcon-banner.png';
-import { palette, weatherColors } from './palette';
+import { floodlightColors, palette, weatherColors } from './palette';
 import type { Particle, WeatherLook } from './weather';
 import {
   CART_KINDS,
@@ -1859,6 +1859,115 @@ export function drawWeather(
         break;
     }
   }
+}
+
+// ── Floodlights ───────────────────────────────────────────────────────────
+
+/** How high a floodlight's lamps sit. */
+const FLOODLIGHT_HEIGHT = 84;
+/** How high the light reaches up the tents and rides, so it lights them too. */
+const LIT_HEIGHT = 70;
+
+/** A floodlight's bounds, for depth sorting and skipping it off screen. */
+export function floodlightBounds(spot: Point): Box {
+  const [x, y] = at(spot.x, spot.y);
+  return { left: x - 12, right: x + 12, top: y - FLOODLIGHT_HEIGHT - 14, bottom: y + 3 };
+}
+
+/** A lattice mast with a bank of four lamps on top, lit by `brightness`. */
+export function drawFloodlight(ctx: Ctx, spot: Point, brightness: number) {
+  const [x, y] = at(spot.x, spot.y);
+  oval(ctx, x + 3, y + 1, 6, 2.4, palette.shadow);
+  const top = y - FLOODLIGHT_HEIGHT;
+  poly(
+    ctx,
+    [
+      [x - 3, y],
+      [x + 3, y],
+      [x + 1.2, top],
+      [x - 1.2, top],
+    ],
+    floodlightColors.mastShade,
+  );
+  ctx.strokeStyle = floodlightColors.mast;
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  for (let z = 0; z < FLOODLIGHT_HEIGHT - 6; z += 10) {
+    const s = (w: number) => 3 - (1.8 * w) / FLOODLIGHT_HEIGHT;
+    ctx.moveTo(x - s(z), y - z);
+    ctx.lineTo(x + s(z + 10), y - z - 10);
+  }
+  ctx.stroke();
+
+  // The lamp bank: a frame with four lamps, glowing when the lights are on.
+  poly(
+    ctx,
+    [
+      [x - 10, top - 1],
+      [x + 10, top - 1],
+      [x + 10, top - 11],
+      [x - 10, top - 11],
+    ],
+    floodlightColors.mast,
+  );
+  for (let i = 0; i < 4; i++) {
+    const lx = x - 7.5 + i * 5;
+    oval(ctx, lx, top - 6, 2, 3, brightness > 0 ? floodlightColors.lamp : floodlightColors.lampOff);
+  }
+  if (brightness > 0) {
+    const halo = ctx.createRadialGradient(x, top - 6, 2, x, top - 6, 26);
+    halo.addColorStop(0, floodlightColors.light);
+    halo.addColorStop(1, floodlightColors.fade);
+    ctx.globalAlpha = 0.6 * brightness;
+    ctx.fillStyle = halo;
+    ctx.fillRect(x - 26, top - 32, 52, 52);
+    ctx.globalAlpha = 1;
+  }
+}
+
+/**
+ * The floodlights' light: a warm glow over the midway inside the hedge, and
+ * brighter pools round each mast, clipped so the field outside stays dark.
+ * Drawn over the time of day's wash, in world pixels.
+ */
+export function drawFloodlightGlow(
+  ctx: Ctx,
+  map: MidwayMap,
+  spots: readonly Point[],
+  brightness: number,
+) {
+  if (brightness <= 0) return;
+  const { width: w, height: h } = map;
+  // The midway's ground and everything standing on it, up to LIT_HEIGHT.
+  const area: Pt[] = [
+    at(0, h, LIT_HEIGHT),
+    at(0, 0, LIT_HEIGHT),
+    at(w, 0, LIT_HEIGHT),
+    at(w, 0),
+    at(w, h),
+    at(0, h),
+  ];
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(area[0][0], area[0][1]);
+  for (const [px, py] of area.slice(1)) ctx.lineTo(px, py);
+  ctx.closePath();
+  ctx.clip();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.14 * brightness;
+  ctx.fillStyle = floodlightColors.light;
+  ctx.fill();
+  const reach = (w + h) * 9;
+  for (const spot of spots) {
+    const [x, y] = at(spot.x, spot.y);
+    const pool = ctx.createRadialGradient(x, y, 0, x, y, reach);
+    pool.addColorStop(0, floodlightColors.light);
+    pool.addColorStop(1, floodlightColors.fade);
+    ctx.globalAlpha = 0.16 * brightness;
+    ctx.fillStyle = pool;
+    ctx.fillRect(x - reach, y - reach, reach * 2, reach * 2);
+  }
+  ctx.restore();
 }
 
 // ── Everything else ───────────────────────────────────────────────────────

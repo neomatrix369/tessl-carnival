@@ -10,6 +10,7 @@ import {
 import { applyTheme, bestScore, type CarnivalGame } from './carnival';
 import {
   conditionsDetails,
+  type ConditionsDetail,
   lookUpPlace,
   lookUpWeather,
   placeFromTimeZone,
@@ -19,6 +20,7 @@ import {
   type Weather,
 } from './conditions';
 import { registry } from './games';
+import { floodlightDetails, floodlightsAt } from './midway/floodlights';
 import { startMidway } from './midway/midway';
 import { attireFor } from './midway/attire';
 import { SEASONS, skyLook, timeOfDay, type Season } from './midway/sky';
@@ -86,10 +88,22 @@ function setUpConditionsPicker(picker: HTMLElement) {
   show();
 }
 
-/** Fills the conditions badge with the date, time, place, weather and season. */
-function showConditions(badge: HTMLElement) {
+/** What the midway shows now: the chosen weather and season, or the visitor's own. */
+const shownNow = () => shownConditions(new Date(), conditions.place, conditions.weather, chosen);
+
+/** The weather to draw on the midway now, for the shown weather and season. */
+const weatherNow = () => {
+  const shown = shownNow();
+  return weatherLook(shown.weather, shown.season);
+};
+
+/** The floodlights now, for the time of day and how well the weather lets you see. */
+const floodlightsNow = () => floodlightsAt(new Date(), weatherNow());
+
+/** Fills a badge's list with label and value rows. */
+function showDetails(badge: HTMLElement, rows: ConditionsDetail[]) {
   const list = document.createElement('dl');
-  for (const row of conditionsDetails(new Date(), conditions.place, conditions.weather)) {
+  for (const row of rows) {
     const pair = document.createElement('div');
     const term = document.createElement('dt');
     term.textContent = `${row.label}:`;
@@ -99,6 +113,12 @@ function showConditions(badge: HTMLElement) {
     list.append(pair);
   }
   badge.querySelector('dl')!.replaceWith(list);
+}
+
+/** Fills the badges with the date, time, place, weather and season, and the floodlights. */
+function showConditions(badge: HTMLElement, lights: HTMLElement) {
+  showDetails(badge, conditionsDetails(new Date(), conditions.place, conditions.weather));
+  showDetails(lights, floodlightDetails(floodlightsNow()));
 }
 
 function bestText(game: CarnivalGame): string {
@@ -132,14 +152,19 @@ function renderMidway() {
         <h2>Booths</h2>
         <ul></ul>
       </nav>
-      <aside class="midway-conditions" aria-label="Date, time, place and weather">
-        <dl></dl>
-        <div class="midway-picker" role="group" aria-label="Try other weather">
-          <label>Weather <select name="weather"></select></label>
-          <label>Season <select name="season"></select></label>
-          <button type="button" class="midway-current">Current</button>
-        </div>
-      </aside>
+      <div class="midway-badges">
+        <aside class="midway-conditions" aria-label="Date, time, place and weather">
+          <dl></dl>
+          <div class="midway-picker" role="group" aria-label="Try other weather">
+            <label>Weather <select name="weather"></select></label>
+            <label>Season <select name="season"></select></label>
+            <button type="button" class="midway-current">Current</button>
+          </div>
+        </aside>
+        <aside class="midway-conditions midway-floodlights" aria-label="Floodlights">
+          <dl></dl>
+        </aside>
+      </div>
       <div class="booth-card" aria-live="polite" hidden>
         <h2></h2>
         <p class="description"></p>
@@ -180,10 +205,11 @@ function renderMidway() {
   };
 
   const badge = app.querySelector<HTMLElement>('.midway-conditions')!;
-  showConditions(badge);
+  const lights = app.querySelector<HTMLElement>('.midway-floodlights')!;
+  showConditions(badge, lights);
   setUpConditionsPicker(badge.querySelector('.midway-picker')!);
-  void conditionsReady.then(() => badge.isConnected && showConditions(badge));
-  const clock = setInterval(() => showConditions(badge), 15_000);
+  void conditionsReady.then(() => badge.isConnected && showConditions(badge, lights));
+  const clock = setInterval(() => showConditions(badge, lights), 15_000);
 
   const midway = startMidway(app.querySelector('canvas')!, {
     games: registry.all(),
@@ -194,12 +220,10 @@ function renderMidway() {
       const shown = shownConditions(now, conditions.place, conditions.weather, chosen);
       return skyLook(timeOfDay(now.getHours() + now.getMinutes() / 60), shown.season);
     },
-    weather: () => {
-      const shown = shownConditions(new Date(), conditions.place, conditions.weather, chosen);
-      return weatherLook(shown.weather, shown.season);
-    },
+    weather: weatherNow,
+    floodlights: floodlightsNow,
     attire: () => {
-      const shown = shownConditions(new Date(), conditions.place, conditions.weather, chosen);
+      const shown = shownNow();
       return attireFor(shown.weather, shown.season, shown.celsius);
     },
   });
