@@ -35,6 +35,9 @@ const SKIES: Record<string, Partial<WeatherLook>> = {
   Thunderstorm: { rain: 1, fog: 0.25, wind: 0.5, lightning: true },
 };
 
+/** Every weather the midway can draw, in the order the badge's weather codes run. */
+export const WEATHER_NAMES = Object.keys(SKIES);
+
 /** What each season adds: blossom in spring, seeds in summer, leaves and a breeze in autumn. */
 const SEASONS: Record<Season, Pick<WeatherLook, 'drift' | 'driftKind' | 'wind'>> = {
   spring: { drift: 0.25, driftKind: 'petal', wind: 0.15 },

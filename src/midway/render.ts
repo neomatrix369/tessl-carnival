@@ -804,46 +804,70 @@ function person(
     ctx.ellipse(x, y, 8, 3.5, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
-  stroke(
-    ctx,
-    [
-      [x - 1.6, y - 8],
-      [x - 1.6 + swing * 1.6, y - 1],
-    ],
-    look.pants,
-    2.6,
-  );
-  stroke(
-    ctx,
-    [
-      [x + 1.6, y - 8],
-      [x + 1.6 - swing * 1.6, y - 1],
-    ],
-    look.pants,
-    2.6,
-  );
-  ctx.fillStyle = look.shirt;
+  for (const side of [-1, 1]) {
+    const foot: Pt = [x + side * 1.6 - side * swing * 1.6, y - 1];
+    const hip: Pt = [x + side * 1.6, y - 8];
+    stroke(ctx, [hip, foot], look.shorts ? look.skin : look.pants, 2.6);
+    if (look.shorts) stroke(ctx, [hip, [lerp(hip[0], foot[0], 0.4), y - 5]], look.pants, 2.8);
+  }
+  ctx.fillStyle = look.jacket ?? look.shirt;
   ctx.beginPath();
-  ctx.roundRect(x - 4, y - 16.5, 8, 9.5, 3);
+  if (look.jacket) ctx.roundRect(x - 4.4, y - 16.8, 8.8, 12.3, 3);
+  else ctx.roundRect(x - 4, y - 16.5, 8, 9.5, 3);
   ctx.fill();
+  if (look.jacket && look.jacket !== look.shirt && !look.hood) {
+    // The shirt shows at the open front of a jacket.
+    stroke(
+      ctx,
+      [
+        [x, y - 16],
+        [x, y - 9],
+      ],
+      look.shirt,
+      1.6,
+    );
+  }
+  const arm = look.sleeves ?? look.skin;
   stroke(
     ctx,
     [
       [x - 4, y - 15],
       [x - 5 - swing, y - 9],
     ],
-    look.skin,
+    arm,
     2,
   );
-  stroke(
-    ctx,
-    [
-      [x + 4, y - 15],
-      [x + 5 + swing, y - 9],
-    ],
-    look.skin,
-    2,
-  );
+  if (look.umbrella) {
+    // The far arm holds the umbrella's handle up.
+    stroke(
+      ctx,
+      [
+        [x + 4, y - 15],
+        [x + 5, y - 19],
+      ],
+      arm,
+      2,
+    );
+    stroke(
+      ctx,
+      [
+        [x + 5, y - 18],
+        [x + 3, y - 33],
+      ],
+      palette.ink,
+      0.8,
+    );
+  } else {
+    stroke(
+      ctx,
+      [
+        [x + 4, y - 15],
+        [x + 5 + swing, y - 9],
+      ],
+      arm,
+      2,
+    );
+  }
   oval(ctx, x, y - 20.5, 4, 4, look.skin);
   ctx.fillStyle = look.hair;
   ctx.beginPath();
@@ -853,6 +877,32 @@ function person(
   if (!options.back) {
     oval(ctx, x - 1.5 + dir, y - 20.3, 0.6, 0.7, palette.ink);
     oval(ctx, x + 1.5 + dir, y - 20.3, 0.6, 0.7, palette.ink);
+  }
+  if (look.hood) {
+    ctx.fillStyle = look.jacket ?? look.shirt;
+    ctx.beginPath();
+    ctx.arc(x, y - 21, 5, Math.PI * 0.85, Math.PI * 2.15);
+    ctx.fill();
+    if (!options.back) oval(ctx, x, y - 20.3, 3.2, 3.2, look.skin);
+    if (!options.back) {
+      oval(ctx, x - 1.2 + dir, y - 20.3, 0.6, 0.7, palette.ink);
+      oval(ctx, x + 1.2 + dir, y - 20.3, 0.6, 0.7, palette.ink);
+    }
+  }
+  if (look.beanie) {
+    ctx.fillStyle = look.beanie;
+    ctx.beginPath();
+    ctx.arc(x, y - 21.6, 4.5, Math.PI, Math.PI * 2);
+    ctx.fill();
+    oval(ctx, x, y - 26.4, 1.4, 1.4, palette.cream);
+  }
+  if (look.umbrella) {
+    ctx.fillStyle = look.umbrella;
+    ctx.beginPath();
+    ctx.ellipse(x + 3, y - 33, 10, 5.5, 0, Math.PI, Math.PI * 2);
+    ctx.closePath();
+    ctx.fill();
+    oval(ctx, x + 3, y - 38.8, 0.9, 0.9, palette.ink);
   }
   if (look.cap) {
     ctx.fillStyle = look.cap;
@@ -872,7 +922,8 @@ function person(
       );
   }
   if (options.player) {
-    const hop = Math.sin((options.t ?? 0) * 5) * 1.5;
+    // Above the umbrella, when there is one.
+    const hop = Math.sin((options.t ?? 0) * 5) * 1.5 - (look.umbrella ? 10 : 0);
     poly(
       ctx,
       [
@@ -1597,6 +1648,17 @@ export interface Look {
   shirt: string;
   pants: string;
   cap?: string;
+  /** Long sleeves in this colour; bare arms without. */
+  sleeves?: string;
+  /** A coat over the shirt, down to the knees. */
+  jacket?: string;
+  /** Bare legs below the knee. */
+  shorts?: boolean;
+  beanie?: string;
+  /** A raincoat's hood, in the jacket's colour. */
+  hood?: boolean;
+  /** An umbrella held up overhead. */
+  umbrella?: string;
 }
 
 export function visitorLook(n: number): Look {

@@ -13,13 +13,16 @@ import {
   lookUpPlace,
   lookUpWeather,
   placeFromTimeZone,
+  shownConditions,
+  type ChosenConditions,
   type Place,
   type Weather,
 } from './conditions';
 import { registry } from './games';
 import { startMidway } from './midway/midway';
-import { season, skyAt } from './midway/sky';
-import { weatherLook } from './midway/weather';
+import { attireFor } from './midway/attire';
+import { SEASONS, skyLook, timeOfDay, type Season } from './midway/sky';
+import { WEATHER_NAMES, weatherLook } from './midway/weather';
 import type { BoothSlot } from './midway/world';
 import { carnivalLink, REPO_URL, shareLinks } from './share';
 
@@ -43,6 +46,46 @@ const conditionsReady = lookUpPlace(timeZone, fetch).then(async (place) => {
   }
 });
 
+/** Weather and a season picked to try out on the midway, kept for this page load. */
+const chosen: ChosenConditions = {};
+
+const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
+
+/**
+ * Fills the weather and season dropdowns, each starting with "Current", and
+ * keeps `chosen` in step with them. The Current button goes back to both.
+ */
+function setUpConditionsPicker(picker: HTMLElement) {
+  const weather = picker.querySelector<HTMLSelectElement>('[name="weather"]')!;
+  const when = picker.querySelector<HTMLSelectElement>('[name="season"]')!;
+  const current = picker.querySelector<HTMLButtonElement>('.midway-current')!;
+  const fill = (select: HTMLSelectElement, values: readonly string[]) => {
+    select.replaceChildren(new Option('Current', ''));
+    for (const value of values) select.add(new Option(capitalize(value), value));
+  };
+  fill(weather, WEATHER_NAMES);
+  fill(when, SEASONS);
+  const show = () => {
+    weather.value = chosen.weather ?? '';
+    when.value = chosen.season ?? '';
+    current.disabled = chosen.weather === undefined && chosen.season === undefined;
+  };
+  weather.addEventListener('change', () => {
+    chosen.weather = weather.value || undefined;
+    show();
+  });
+  when.addEventListener('change', () => {
+    chosen.season = (when.value || undefined) as Season | undefined;
+    show();
+  });
+  current.addEventListener('click', () => {
+    delete chosen.weather;
+    delete chosen.season;
+    show();
+  });
+  show();
+}
+
 /** Fills the conditions badge with the date, time, place, weather and season. */
 function showConditions(badge: HTMLElement) {
   const list = document.createElement('dl');
@@ -55,7 +98,7 @@ function showConditions(badge: HTMLElement) {
     pair.append(term, detail);
     list.append(pair);
   }
-  badge.replaceChildren(list);
+  badge.querySelector('dl')!.replaceWith(list);
 }
 
 function bestText(game: CarnivalGame): string {
@@ -89,7 +132,14 @@ function renderMidway() {
         <h2>Booths</h2>
         <ul></ul>
       </nav>
-      <aside class="midway-conditions" aria-label="Date, time, place and weather"></aside>
+      <aside class="midway-conditions" aria-label="Date, time, place and weather">
+        <dl></dl>
+        <div class="midway-picker" role="group" aria-label="Try other weather">
+          <label>Weather <select name="weather"></select></label>
+          <label>Season <select name="season"></select></label>
+          <button type="button" class="midway-current">Current</button>
+        </div>
+      </aside>
       <div class="booth-card" aria-live="polite" hidden>
         <h2></h2>
         <p class="description"></p>
@@ -131,6 +181,7 @@ function renderMidway() {
 
   const badge = app.querySelector<HTMLElement>('.midway-conditions')!;
   showConditions(badge);
+  setUpConditionsPicker(badge.querySelector('.midway-picker')!);
   void conditionsReady.then(() => badge.isConnected && showConditions(badge));
   const clock = setInterval(() => showConditions(badge), 15_000);
 
@@ -138,12 +189,19 @@ function renderMidway() {
     games: registry.all(),
     onPlay: (gameId) => (location.hash = `#/play/${gameId}`),
     onReach: showBooth,
-    sky: () => skyAt(new Date(), conditions.place?.latitude),
-    weather: () =>
-      weatherLook(
-        conditions.weather?.name,
-        season(new Date().getMonth(), conditions.place?.latitude),
-      ),
+    sky: () => {
+      const now = new Date();
+      const shown = shownConditions(now, conditions.place, conditions.weather, chosen);
+      return skyLook(timeOfDay(now.getHours() + now.getMinutes() / 60), shown.season);
+    },
+    weather: () => {
+      const shown = shownConditions(new Date(), conditions.place, conditions.weather, chosen);
+      return weatherLook(shown.weather, shown.season);
+    },
+    attire: () => {
+      const shown = shownConditions(new Date(), conditions.place, conditions.weather, chosen);
+      return attireFor(shown.weather, shown.season, shown.celsius);
+    },
   });
   stop = () => {
     clearInterval(clock);

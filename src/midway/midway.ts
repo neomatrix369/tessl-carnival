@@ -24,7 +24,9 @@ import {
   type Cloud,
   type Floater,
   type GroundLayer,
+  type Look,
 } from './render';
+import { dress, type Attire } from './attire';
 import { skyAt, type SkyLook } from './sky';
 import {
   fillParticles,
@@ -62,6 +64,8 @@ export interface MidwayOptions {
   sky?(): SkyLook;
   /** The rain, snow, wind and season's drift to draw, checked every frame. Defaults to none. */
   weather?(): WeatherLook;
+  /** What people wear for the weather and season, checked every frame. Defaults to their usual clothes. */
+  attire?(): Attire;
 }
 
 export interface MidwayControls {
@@ -173,7 +177,8 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     target instanceof HTMLElement && target.closest('a, button, input, textarea, select') !== null;
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.code in MOVE_KEYS) {
+    // Arrow keys in a dropdown, such as the weather picker, choose in it rather than walk.
+    if (event.code in MOVE_KEYS && !(event.target instanceof HTMLSelectElement)) {
       keys.add(event.code);
       player.path = [];
       destination = undefined;
@@ -301,6 +306,8 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     const horizon = (HORIZON - camera.y) * zoom;
     const sky = ctx.createLinearGradient(0, horizon - 260 * zoom, 0, horizon);
     const look = options.sky?.() ?? skyAt(new Date());
+    const attire = options.attire?.();
+    const dressed = (base: Look, n: number) => (attire ? dress(base, attire, n) : base);
     sky.addColorStop(0, look.skyHigh);
     sky.addColorStop(1, look.sky);
     ctx.fillStyle = sky;
@@ -395,12 +402,12 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       ...visitors.map((v) => ({
         depth: v.x + v.y,
         box: walkerBox(v),
-        draw: () => drawWalker(ctx, v, visitorLook(v.look)),
+        draw: () => drawWalker(ctx, v, dressed(visitorLook(v.look), v.look)),
       })),
       {
         depth: playerDepth,
         box: walkerBox(player),
-        draw: () => drawWalker(ctx, player, PLAYER_LOOK, true, t),
+        draw: () => drawWalker(ctx, player, dressed(PLAYER_LOOK, 0), true, t),
       },
     ];
     for (const item of scenery) {

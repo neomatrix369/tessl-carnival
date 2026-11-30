@@ -86,6 +86,14 @@ mist. The season adds blossom in spring, floating seeds in summer, and leaves
 and a breeze in autumn; the wind slants the rain and carries everything sideways.
 With reduced motion turned on, only the mist shows.
 
+People on the midway dress for it as well. In the warm they wear shorts and
+bare arms, on a mild day long sleeves, and in the cold jackets. Rain or drizzle
+brings out umbrellas and yellow raincoats, and snow means warm jackets and
+beanies. Your temperature decides how warm the clothes are when it's known;
+otherwise the season does. Under the badge, the **Weather** and **Season**
+dropdowns let you try other weather and seasons on the map and its people, and
+**Current** goes back to your own.
+
 You grow your carnival by adding games through your factory. Each game lives in
 its own folder, and the midway finds it there, so a new game touches no shared
 file. Several games can be built at once without clashing, and everyone ends the
