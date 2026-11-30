@@ -7,11 +7,16 @@ function git(args: string): string | undefined {
     return execSync(`git ${args}`, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 30_000,
     }).trim();
   } catch {
     return undefined;
   }
 }
+
+// CI checks out one commit. Fetch some history, so the build panel can list
+// the changes before it. Without the network, the panel just lists none.
+if (git('rev-parse --is-shallow-repository') === 'true') git('fetch --quiet --deepen=50');
 
 export default defineConfig({
   // Relative asset paths, so the build works on any fork's GitHub Pages URL.

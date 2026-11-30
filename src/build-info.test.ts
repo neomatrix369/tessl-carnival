@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   buildDetails,
   buildSummary,
+  changeDetails,
   collectBuildInfo,
+  historyArgs,
+  parseHistory,
   referencedNumbers,
   repoUrlFromRemote,
   shortSha,
@@ -24,6 +27,10 @@ const git = fakeGit({
   [`log -1 --format=%s ${SHA}`]: 'Merge pull request #2 from someone/tessl/issue-1',
   'rev-parse --abbrev-ref HEAD': 'main',
   'status --porcelain': '',
+  [historyArgs(SHA)]: [
+    'fc4a926aaaa1111bbbb2222cccc3333dddd4444\x1f2026-11-29T10:00:00Z\x1fBring the billboard back (#49)',
+    '0bed898aaaa1111bbbb2222cccc3333dddd4444\x1f2026-11-28T09:00:00Z\x1fRemove references',
+  ].join('\n'),
 });
 
 describe('repoUrlFromRemote', () => {
@@ -50,6 +57,18 @@ describe('collectBuildInfo', () => {
       builtAt: '2026-11-30T19:30:00.000Z',
       repoUrl: 'https://github.com/someone/tessl-carnival',
       run: undefined,
+      history: [
+        {
+          sha: 'fc4a926aaaa1111bbbb2222cccc3333dddd4444',
+          commitDate: '2026-11-29T10:00:00Z',
+          subject: 'Bring the billboard back (#49)',
+        },
+        {
+          sha: '0bed898aaaa1111bbbb2222cccc3333dddd4444',
+          commitDate: '2026-11-28T09:00:00Z',
+          subject: 'Remove references',
+        },
+      ],
     });
   });
 
@@ -91,7 +110,38 @@ describe('collectBuildInfo', () => {
     const info = collectBuildInfo({}, () => undefined, NOW);
     expect(info.sha).toBeUndefined();
     expect(shortSha(info)).toBe('unknown');
+    expect(info.history).toEqual([]);
     expect(buildDetails(info)[0]).toEqual({ label: 'Commit', value: 'unknown', href: undefined });
+  });
+});
+
+describe('parseHistory', () => {
+  it('lists the earlier changes on the branch, not the commits inside each pull request', () => {
+    expect(historyArgs(SHA)).toMatch(/^log --first-parent --skip=1 /);
+  });
+
+  it('keeps a message that has spaces and colons, and skips lines it cannot read', () => {
+    const log = `${SHA}\x1f2026-11-30T19:10:07Z\x1f#3: Import build-info: with its extension\n\nnot a change`;
+    expect(parseHistory(log)).toEqual([
+      {
+        sha: SHA,
+        commitDate: '2026-11-30T19:10:07Z',
+        subject: '#3: Import build-info: with its extension',
+      },
+    ]);
+    expect(parseHistory(undefined)).toEqual([]);
+  });
+});
+
+describe('changeDetails', () => {
+  it('links an earlier change and the issue or PR it names', () => {
+    const change = { sha: SHA, commitDate: '2026-11-29T10:00:00Z', subject: 'Add a game (#7)' };
+    expect(changeDetails(change, 'https://github.com/o/c')).toEqual([
+      { label: 'Commit', value: SHA, href: `https://github.com/o/c/commit/${SHA}` },
+      { label: 'Committed', value: '2026-11-29T10:00:00Z', time: true },
+      { label: 'Message', value: 'Add a game (#7)' },
+      { label: 'Issue or PR', value: '#7', href: 'https://github.com/o/c/issues/7' },
+    ]);
   });
 });
 
@@ -117,6 +167,7 @@ describe('buildDetails', () => {
     builtAt: '2026-11-30T19:30:00.000Z',
     repoUrl: 'https://github.com/o/c',
     run: { url: 'https://github.com/o/c/actions/runs/9', number: '17', actor: 'mani' },
+    history: [],
   };
 
   it('links the commit, the issue or PR, the branch and the run', () => {

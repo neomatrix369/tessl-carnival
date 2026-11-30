@@ -2,6 +2,7 @@ import './style.css';
 import {
   buildDetails,
   buildSummary,
+  changeDetails,
   shortSha,
   type BuildDetail,
   type BuildInfo,
@@ -121,6 +122,30 @@ function route() {
   else renderMidway();
 }
 
+/** A list of build details, with links and times in the reader's own time zone. */
+function detailList(rows: BuildDetail[]): HTMLDListElement {
+  const list = document.createElement('dl');
+  for (const row of rows) {
+    const term = document.createElement('dt');
+    term.textContent = row.label;
+    const detail = document.createElement('dd');
+    const value = row.time ? new Date(row.value).toLocaleString() : row.value;
+    if (row.href) {
+      const link = document.createElement('a');
+      link.href = row.href;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = value;
+      detail.append(link);
+    } else {
+      detail.textContent = value;
+    }
+    if (row.time) detail.title = row.value;
+    list.append(term, detail);
+  }
+  return list;
+}
+
 /** The build badge in the corner, and the panel that says where this build came from. */
 function renderBuildBadge() {
   const info = __BUILD_INFO__;
@@ -142,24 +167,26 @@ function renderBuildBadge() {
     </button>`;
   badge.querySelector('.build-toggle code')!.textContent = shortSha(info);
 
-  const list = badge.querySelector('dl')!;
-  for (const row of rows) {
-    const term = document.createElement('dt');
-    term.textContent = row.label;
-    const detail = document.createElement('dd');
-    const value = row.time ? new Date(row.value).toLocaleString() : row.value;
-    if (row.href) {
-      const link = document.createElement('a');
-      link.href = row.href;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.textContent = value;
-      detail.append(link);
-    } else {
-      detail.textContent = value;
+  badge.querySelector('dl')!.replaceWith(detailList(rows));
+
+  // Earlier changes start collapsed, and opening one closes the one before.
+  if (info.history.length > 0) {
+    const earlier = document.createElement('section');
+    earlier.className = 'build-history';
+    const heading = document.createElement('h2');
+    heading.textContent = 'Earlier changes';
+    earlier.append(heading);
+    for (const change of info.history) {
+      const item = document.createElement('details');
+      item.name = 'build-history';
+      const summary = document.createElement('summary');
+      const sha = document.createElement('code');
+      sha.textContent = change.sha.slice(0, 7);
+      summary.append(sha, ` ${change.subject}`);
+      item.append(summary, detailList(changeDetails(change, info.repoUrl)));
+      earlier.append(item);
     }
-    if (row.time) detail.title = row.value;
-    list.append(term, detail);
+    badge.querySelector('.build-copy')!.after(earlier);
   }
 
   const panel = badge.querySelector<HTMLElement>('.build-panel')!;
