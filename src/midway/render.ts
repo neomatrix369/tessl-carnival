@@ -1,5 +1,6 @@
 import { canvasFont, theme } from '../carnival';
 import bannerUrl from './aidevcon-banner.png';
+import { floodlightAim } from './floodlights';
 import { floodlightColors, palette, weatherColors } from './palette';
 import type { Particle, WeatherLook } from './weather';
 import {
@@ -31,7 +32,7 @@ function at(x: number, y: number, z = 0): Pt {
 const ISO_RX = 16 * Math.SQRT2;
 const ISO_RY = 8 * Math.SQRT2;
 
-function poly(ctx: Ctx, points: readonly Pt[], color: string) {
+function poly(ctx: Ctx, points: readonly Pt[], color: string | CanvasGradient) {
   ctx.fillStyle = color;
   ctx.beginPath();
   ctx.moveTo(points[0][0], points[0][1]);
@@ -1899,7 +1900,7 @@ export function drawFloodlight(ctx: Ctx, spot: Point, brightness: number) {
   }
   ctx.stroke();
 
-  // The lamp bank: a frame with four lamps, glowing when the lights are on.
+  // The lamp bank: a frame with four lamps. Their glare comes with the light.
   poly(
     ctx,
     [
@@ -1914,30 +1915,40 @@ export function drawFloodlight(ctx: Ctx, spot: Point, brightness: number) {
     const lx = x - 7.5 + i * 5;
     oval(ctx, lx, top - 6, 2, 3, brightness > 0 ? floodlightColors.lamp : floodlightColors.lampOff);
   }
-  if (brightness > 0) {
-    const halo = ctx.createRadialGradient(x, top - 6, 2, x, top - 6, 26);
-    halo.addColorStop(0, floodlightColors.light);
-    halo.addColorStop(1, floodlightColors.fade);
-    ctx.globalAlpha = 0.6 * brightness;
-    ctx.fillStyle = halo;
-    ctx.fillRect(x - 26, top - 32, 52, 52);
-    ctx.globalAlpha = 1;
-  }
+}
+
+/** A soft round glow, `stops` from the middle out, added onto what's there. */
+function glow(ctx: Ctx, x: number, y: number, radius: number, stops: [number, string][]) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  for (const [at, color] of stops) g.addColorStop(at, color);
+  ctx.fillStyle = g;
+  ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
 }
 
 /**
- * The floodlights' light: a warm glow over the midway inside the hedge, and
- * brighter pools round each mast, clipped so the field outside stays dark.
- * Drawn over the time of day's wash, in world pixels.
+ * The floodlights' light, drawn over the time of day's wash, in world pixels.
+ * Each mast's lamps throw a beam in toward the middle, faint in clear air
+ * and plainer in `haze` (0 to 1: fog, rain or snow), that lays a pool of
+ * light on the ground, bright under the beam and falling off to the edges.
+ * A dim spill lights the rest of the midway, clipped so the field outside
+ * stays dark, and the lamps themselves burn white with a glare round them.
  */
 export function drawFloodlightGlow(
   ctx: Ctx,
   map: MidwayMap,
   spots: readonly Point[],
   brightness: number,
+  haze = 0,
 ) {
   if (brightness <= 0) return;
   const { width: w, height: h } = map;
+  const lamps = spots.map((spot) => {
+    const [x, y] = at(spot.x, spot.y, FLOODLIGHT_HEIGHT + 6);
+    const aim = floodlightAim(spot, map);
+    const [px, py] = at(aim.point.x, aim.point.y);
+    return { x, y, px, py, rx: aim.radius * ISO_RX, ry: aim.radius * ISO_RY };
+  });
+
   // The midway's ground and everything standing on it, up to LIT_HEIGHT.
   const area: Pt[] = [
     at(0, h, LIT_HEIGHT),
@@ -1954,18 +1965,75 @@ export function drawFloodlightGlow(
   ctx.closePath();
   ctx.clip();
   ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = 0.14 * brightness;
+  ctx.globalAlpha = 0.07 * brightness;
   ctx.fillStyle = floodlightColors.light;
   ctx.fill();
-  const reach = (w + h) * 9;
-  for (const spot of spots) {
-    const [x, y] = at(spot.x, spot.y);
-    const pool = ctx.createRadialGradient(x, y, 0, x, y, reach);
-    pool.addColorStop(0, floodlightColors.light);
-    pool.addColorStop(1, floodlightColors.fade);
-    ctx.globalAlpha = 0.16 * brightness;
-    ctx.fillStyle = pool;
-    ctx.fillRect(x - reach, y - reach, reach * 2, reach * 2);
+
+  // The pools on the ground: round in the world, so squashed on screen.
+  for (const { px, py, rx, ry } of lamps) {
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(1, ry / rx);
+    ctx.globalAlpha = 0.3 * brightness;
+    glow(ctx, 0, 0, rx, [
+      [0, floodlightColors.light],
+      [0.35, floodlightColors.lightSoft],
+      [1, floodlightColors.fade],
+    ]);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const { x, y, px, py, rx, ry } of lamps) {
+    // The beam: from the lamp bank out to the pool's edges, fading as it goes.
+    const dx = px - x;
+    const dy = py - y;
+    const length = Math.hypot(dx, dy);
+    const nx = -dy / length;
+    const ny = dx / length;
+    const spread = Math.hypot(rx * nx, ry * ny) * 0.8;
+    const beam = ctx.createLinearGradient(x, y, px, py);
+    beam.addColorStop(0, floodlightColors.light);
+    beam.addColorStop(1, floodlightColors.fade);
+    ctx.globalAlpha = (0.1 + 0.3 * haze) * brightness;
+    poly(
+      ctx,
+      [
+        [x + nx * 9, y + ny * 9],
+        [px + nx * spread, py + ny * spread],
+        [px - nx * spread, py - ny * spread],
+        [x - nx * 9, y - ny * 9],
+      ],
+      beam,
+    );
+
+    // The glare: a wide bloom, a flare across the bank, and a white-hot core
+    // on each lamp.
+    ctx.globalAlpha = (0.35 + 0.35 * haze) * brightness;
+    glow(ctx, x, y, 44, [
+      [0, floodlightColors.light],
+      [0.25, floodlightColors.lightSoft],
+      [1, floodlightColors.fade],
+    ]);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, 0.08);
+    ctx.globalAlpha = 0.5 * brightness;
+    glow(ctx, 0, 0, 34, [
+      [0, floodlightColors.glare],
+      [1, floodlightColors.glareFade],
+    ]);
+    ctx.restore();
+    ctx.globalAlpha = brightness;
+    for (let i = 0; i < 4; i++) {
+      glow(ctx, x - 7.5 + i * 5, y, 5, [
+        [0, floodlightColors.glare],
+        [0.5, floodlightColors.glare],
+        [1, floodlightColors.glareFade],
+      ]);
+    }
   }
   ctx.restore();
 }

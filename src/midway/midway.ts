@@ -462,6 +462,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       map,
       masts.map((m) => m.spot),
       lights.brightness,
+      Math.max(weather.fog, weather.rain, weather.snow),
     );
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 

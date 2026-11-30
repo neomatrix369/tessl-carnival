@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { floodlightDetails, floodlights, floodlightsAt, floodlightSpots } from './floodlights';
+import {
+  floodlightAim,
+  floodlightDetails,
+  floodlights,
+  floodlightsAt,
+  floodlightSpots,
+} from './floodlights';
 
 const CLEAR = { fog: 0, rain: 0, snow: 0 };
 
@@ -60,5 +66,21 @@ describe('floodlightSpots', () => {
       { x: 0.5, y: 21.5 },
       { x: 23.5, y: 21.5 },
     ]);
+  });
+});
+
+describe('floodlightAim', () => {
+  const map = { width: 24, height: 22 };
+
+  it('aims each mast part way in toward the middle of the midway', () => {
+    expect(floodlightAim({ x: 0.5, y: 0.5 }, map).point).toEqual({ x: 6.25, y: 5.75 });
+    expect(floodlightAim({ x: 23.5, y: 21.5 }, map).point).toEqual({ x: 17.75, y: 16.25 });
+  });
+
+  it('lays pools wide enough to meet in the middle', () => {
+    for (const spot of floodlightSpots(map)) {
+      const { point, radius } = floodlightAim(spot, map);
+      expect(Math.hypot(12 - point.x, 11 - point.y)).toBeLessThan(radius);
+    }
   });
 });
