@@ -1,6 +1,6 @@
 import { execSync } from 'node:child_process';
 import { defineConfig } from 'vitest/config';
-import { collectBuildInfo } from './src/build-info';
+import { collectBuildInfo } from './src/build-info.ts';
 
 function git(args: string): string | undefined {
   try {
