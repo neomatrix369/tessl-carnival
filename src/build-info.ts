@@ -1,0 +1,130 @@
+/**
+ * Where a build of the carnival came from: the commit it was built from, and
+ * the CI run that built it. `vite.config.ts` collects it once, at build time,
+ * and the midway shows it behind the build badge.
+ */
+export interface BuildInfo {
+  /** Full git sha of the commit the build came from. */
+  sha?: string;
+  /** When that commit was made, as an ISO 8601 time. */
+  commitDate?: string;
+  /** First line of that commit's message. */
+  subject?: string;
+  branch?: string;
+  /** True when the build had uncommitted changes on top of `sha`. */
+  dirty: boolean;
+  /** When the build itself ran, as an ISO 8601 time. */
+  builtAt: string;
+  /** The repository on GitHub, e.g. https://github.com/owner/name. */
+  repoUrl?: string;
+  /** The GitHub Actions run that built it, when one did. */
+  run?: { url: string; number: string; workflow?: string; actor?: string };
+}
+
+/** Runs `git <args>` and returns its trimmed output, or undefined if it fails. */
+export type Git = (args: string) => string | undefined;
+
+/** The GitHub page for a git remote, or undefined when it isn't on GitHub. */
+export function repoUrlFromRemote(remote: string | undefined): string | undefined {
+  const match = remote?.trim().match(/github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
+  return match ? `https://github.com/${match[1]}/${match[2]}` : undefined;
+}
+
+/**
+ * Collects the build's provenance from the GitHub Actions environment when it
+ * runs there, and from git otherwise.
+ */
+export function collectBuildInfo(
+  env: Record<string, string | undefined>,
+  git: Git,
+  now: Date = new Date(),
+): BuildInfo {
+  const sha = env.GITHUB_SHA || git('rev-parse HEAD');
+  const repoUrl =
+    env.GITHUB_SERVER_URL && env.GITHUB_REPOSITORY
+      ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}`
+      : repoUrlFromRemote(git('remote get-url origin'));
+  const run =
+    repoUrl && env.GITHUB_RUN_ID
+      ? {
+          url: `${repoUrl}/actions/runs/${env.GITHUB_RUN_ID}`,
+          number: env.GITHUB_RUN_NUMBER ?? env.GITHUB_RUN_ID,
+          workflow: env.GITHUB_WORKFLOW || undefined,
+          actor: env.GITHUB_ACTOR || undefined,
+        }
+      : undefined;
+  return {
+    sha,
+    commitDate: sha ? git(`log -1 --format=%cI ${sha}`) : undefined,
+    subject: sha ? git(`log -1 --format=%s ${sha}`) : undefined,
+    branch: env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || git('rev-parse --abbrev-ref HEAD'),
+    dirty: !run && Boolean(git('status --porcelain')),
+    builtAt: now.toISOString(),
+    repoUrl,
+    run,
+  };
+}
+
+/** The issue and pull request numbers a commit message names, like #12. */
+export function referencedNumbers(subject: string | undefined): number[] {
+  const numbers = [...(subject ?? '').matchAll(/(?<![\w/])#(\d+)\b/g)].map((m) => Number(m[1]));
+  return [...new Set(numbers)];
+}
+
+/** The short sha the build badge shows, e.g. 1287323 or 1287323+ when dirty. */
+export function shortSha(info: BuildInfo): string {
+  return info.sha ? `${info.sha.slice(0, 7)}${info.dirty ? '+' : ''}` : 'unknown';
+}
+
+export interface BuildDetail {
+  label: string;
+  value: string;
+  href?: string;
+  /** True when `value` is an ISO 8601 time, to show in the reader's own time zone. */
+  time?: boolean;
+}
+
+/** The rows of the build panel, in the order they show. */
+export function buildDetails(info: BuildInfo): BuildDetail[] {
+  const repo = info.repoUrl;
+  const rows: BuildDetail[] = [
+    {
+      label: 'Commit',
+      value: info.sha ? `${info.sha}${info.dirty ? ' (with uncommitted changes)' : ''}` : 'unknown',
+      href: repo && info.sha ? `${repo}/commit/${info.sha}` : undefined,
+    },
+  ];
+  if (info.commitDate) rows.push({ label: 'Committed', value: info.commitDate, time: true });
+  if (info.subject) rows.push({ label: 'Message', value: info.subject });
+  for (const n of referencedNumbers(info.subject)) {
+    // GitHub sends /issues/<n> on to the pull request when <n> is one.
+    rows.push({ label: 'Issue or PR', value: `#${n}`, href: repo && `${repo}/issues/${n}` });
+  }
+  if (info.branch) {
+    rows.push({
+      label: 'Branch',
+      value: info.branch,
+      href: repo && !info.dirty ? `${repo}/tree/${info.branch}` : undefined,
+    });
+  }
+  rows.push({ label: 'Built', value: info.builtAt, time: true });
+  rows.push(
+    info.run
+      ? {
+          label: 'Built by',
+          value: [`${info.run.workflow ?? 'GitHub Actions'} run #${info.run.number}`]
+            .concat(info.run.actor ? `for ${info.run.actor}` : [])
+            .join(' '),
+          href: info.run.url,
+        }
+      : { label: 'Built by', value: 'A local build, not CI' },
+  );
+  return rows;
+}
+
+/** The build panel as plain text, to paste into an issue or a bug report. */
+export function buildSummary(rows: BuildDetail[]): string {
+  return rows
+    .map((row) => `${row.label}: ${row.value}${row.href ? ` (${row.href})` : ''}`)
+    .join('\n');
+}

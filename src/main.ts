@@ -1,9 +1,18 @@
 import './style.css';
+import {
+  buildDetails,
+  buildSummary,
+  shortSha,
+  type BuildDetail,
+  type BuildInfo,
+} from './build-info';
 import { applyTheme, bestScore, type CarnivalGame } from './carnival';
 import { registry } from './games';
 import { startMidway } from './midway/midway';
 import type { BoothSlot } from './midway/world';
 import { carnivalLink, REPO_URL, shareLinks } from './share';
+
+declare const __BUILD_INFO__: BuildInfo;
 
 applyTheme();
 
@@ -112,5 +121,77 @@ function route() {
   else renderMidway();
 }
 
+/** The build badge in the corner, and the panel that says where this build came from. */
+function renderBuildBadge() {
+  const info = __BUILD_INFO__;
+  const rows: BuildDetail[] = [
+    ...buildDetails(info),
+    { label: 'Mode', value: import.meta.env.MODE },
+    { label: 'Served from', value: location.host || location.protocol },
+  ];
+  const badge = document.createElement('aside');
+  badge.className = 'build-badge';
+  badge.innerHTML = `
+    <div class="build-panel" id="build-panel" role="dialog" aria-label="About this build" hidden>
+      <h2>About this build</h2>
+      <dl></dl>
+      <button type="button" class="build-copy">Copy details</button>
+    </div>
+    <button type="button" class="build-toggle" aria-expanded="false" aria-controls="build-panel">
+      <span aria-hidden="true">⚙</span> Build <code></code>
+    </button>`;
+  badge.querySelector('.build-toggle code')!.textContent = shortSha(info);
+
+  const list = badge.querySelector('dl')!;
+  for (const row of rows) {
+    const term = document.createElement('dt');
+    term.textContent = row.label;
+    const detail = document.createElement('dd');
+    const value = row.time ? new Date(row.value).toLocaleString() : row.value;
+    if (row.href) {
+      const link = document.createElement('a');
+      link.href = row.href;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = value;
+      detail.append(link);
+    } else {
+      detail.textContent = value;
+    }
+    if (row.time) detail.title = row.value;
+    list.append(term, detail);
+  }
+
+  const panel = badge.querySelector<HTMLElement>('.build-panel')!;
+  const toggle = badge.querySelector<HTMLButtonElement>('.build-toggle')!;
+  let isOpen = false;
+  const setOpen = (open: boolean) => {
+    isOpen = open;
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+  };
+  toggle.addEventListener('click', () => setOpen(!isOpen));
+  document.addEventListener('pointerdown', (event) => {
+    if (!badge.contains(event.target as Node)) setOpen(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') setOpen(false);
+  });
+
+  const copy = badge.querySelector<HTMLButtonElement>('.build-copy')!;
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(buildSummary(rows));
+      copy.textContent = 'Copied';
+    } catch {
+      copy.textContent = 'Copy failed';
+    }
+    setTimeout(() => (copy.textContent = 'Copy details'), 1500);
+  });
+
+  document.body.append(badge);
+}
+
+renderBuildBadge();
 window.addEventListener('hashchange', route);
 route();
