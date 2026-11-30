@@ -115,10 +115,12 @@ function showDetails(badge: HTMLElement, rows: ConditionsDetail[]) {
   badge.querySelector('dl')!.replaceWith(list);
 }
 
-/** Fills the badges with the date, time, place, weather and season, and the floodlights. */
-function showConditions(badge: HTMLElement, lights: HTMLElement) {
-  showDetails(badge, conditionsDetails(new Date(), conditions.place, conditions.weather));
-  showDetails(lights, floodlightDetails(floodlightsNow()));
+/** Fills the badge with the date, time, place, weather and season, then the floodlights. */
+function showConditions(badge: HTMLElement) {
+  showDetails(badge, [
+    ...conditionsDetails(new Date(), conditions.place, conditions.weather),
+    ...floodlightDetails(floodlightsNow()),
+  ]);
 }
 
 function bestText(game: CarnivalGame): string {
@@ -153,16 +155,13 @@ function renderMidway() {
         <ul></ul>
       </nav>
       <div class="midway-badges">
-        <aside class="midway-conditions" aria-label="Date, time, place and weather">
+        <aside class="midway-conditions" aria-label="Date, time, place, weather and floodlights">
           <dl></dl>
           <div class="midway-picker" role="group" aria-label="Try other weather">
             <label>Weather <select name="weather"></select></label>
             <label>Season <select name="season"></select></label>
             <button type="button" class="midway-current">Current</button>
           </div>
-        </aside>
-        <aside class="midway-conditions midway-floodlights" aria-label="Floodlights">
-          <dl></dl>
         </aside>
       </div>
       <div class="booth-card" aria-live="polite" hidden>
@@ -205,11 +204,10 @@ function renderMidway() {
   };
 
   const badge = app.querySelector<HTMLElement>('.midway-conditions')!;
-  const lights = app.querySelector<HTMLElement>('.midway-floodlights')!;
-  showConditions(badge, lights);
+  showConditions(badge);
   setUpConditionsPicker(badge.querySelector('.midway-picker')!);
-  void conditionsReady.then(() => badge.isConnected && showConditions(badge, lights));
-  const clock = setInterval(() => showConditions(badge, lights), 15_000);
+  void conditionsReady.then(() => badge.isConnected && showConditions(badge));
+  const clock = setInterval(() => showConditions(badge), 15_000);
 
   const midway = startMidway(app.querySelector('canvas')!, {
     games: registry.all(),

@@ -96,10 +96,12 @@ dropdowns let you try other weather and seasons on the map and its people, and
 
 Floodlights stand in the four corners of the midway and light it by how well
 you can see: they're off in daylight, part way up at dawn and in the evening,
-and full at night. Fog, heavy rain or snow turn them up, even by day. Their warm
-light falls only inside the hedge, so the field round the carnival stays dark.
-A second badge, beside the first, says whether the floodlights are on and how
-bright they are.
+and full at night. Fog, heavy rain or snow turn them up, even by day. Each mast's
+lamps burn white with a glare round them and throw a beam in toward the middle,
+faint in clear air and plainer in fog, rain or snow. The beams lay pools of warm
+light on the ground that meet in the middle and fall off toward the hedge, so
+the field round the carnival stays dark. The same badge ends by saying whether
+the floodlights are on and how bright they are.
 
 You grow your carnival by adding games through your factory. Each game lives in
 its own folder, and the midway finds it there, so a new game touches no shared

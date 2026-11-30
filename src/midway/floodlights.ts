@@ -64,3 +64,22 @@ export function floodlightSpots(map: Pick<MidwayMap, 'width' | 'height'>): Point
     { x: w - 0.5, y: h - 0.5 },
   ];
 }
+
+/** How far in from its mast, toward the middle of the midway, each floodlight is aimed. */
+const AIM = 0.5;
+
+/**
+ * Where a mast's lamps are aimed, and how wide a pool of light they lay
+ * there, in tiles: tilted in toward the middle, so the pools overlap there
+ * and fall off toward the hedge, the way real floodlights cover a yard.
+ */
+export function floodlightAim(
+  spot: Point,
+  map: Pick<MidwayMap, 'width' | 'height'>,
+): { point: Point; radius: number } {
+  const { width: w, height: h } = map;
+  return {
+    point: { x: spot.x + (w / 2 - spot.x) * AIM, y: spot.y + (h / 2 - spot.y) * AIM },
+    radius: (w + h) / 5,
+  };
+}
