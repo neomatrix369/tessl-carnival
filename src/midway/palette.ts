@@ -58,6 +58,17 @@ export const palette = {
   star: '#fff8e7',
 } as const;
 
+/** The weather's colours: faint rain, snow, mist and lightning, and what each season drops. */
+export const weatherColors = {
+  rain: 'rgba(200, 225, 245, 0.45)',
+  snow: 'rgba(255, 255, 255, 0.8)',
+  fog: '#c8d2dc',
+  lightning: 'rgba(240, 245, 255, 0.3)',
+  leaves: ['#d2691e', '#e0a91c', '#b8402a', '#a0522d'],
+  petals: ['#f59ac0', '#fcd4e4', '#ffffff'],
+  seed: 'rgba(255, 248, 231, 0.7)',
+} as const;
+
 /**
  * The sky at each time of day, and the wash of light laid over the whole map
  * (none at noon). `palette.sky`, `skyHigh` and the clouds are the daytime ones.

@@ -1,4 +1,4 @@
-import { palette } from './palette';
+import { palette, weatherColors } from './palette';
 import {
   archBounds,
   BOOTH_SIGN_HEIGHT,
@@ -12,6 +12,7 @@ import {
   drawField,
   drawGroundLayer,
   drawProp,
+  drawWeather,
   drawWalker,
   groundBounds,
   HORIZON,
@@ -25,6 +26,13 @@ import {
   type GroundLayer,
 } from './render';
 import { skyAt, type SkyLook } from './sky';
+import {
+  fillParticles,
+  moveParticle,
+  nextLightning,
+  type Particle,
+  type WeatherLook,
+} from './weather';
 import {
   boothInReach,
   createVisitors,
@@ -52,6 +60,8 @@ export interface MidwayOptions {
   onReach(booth: BoothSlot | undefined): void;
   /** The sky to draw, checked every frame. Defaults to the local time's. */
   sky?(): SkyLook;
+  /** The rain, snow, wind and season's drift to draw, checked every frame. Defaults to none. */
+  weather?(): WeatherLook;
 }
 
 export interface MidwayControls {
@@ -74,6 +84,7 @@ const PLAY_KEYS = new Set(['KeyE', 'Enter', 'Space']);
 const DEVCON_URL =
   'https://tessl.io/devcon?utm_source=carnival&utm_medium=midway-billboard&utm_campaign=tessl-carnival';
 const MIN_QUALITY = 0.5;
+const NO_WEATHER: WeatherLook = { rain: 0, snow: 0, drift: 0, wind: 0, fog: 0, lightning: false };
 
 /** Where the player stood when they last left the midway, for this page load. */
 let returnTo: Point | undefined;
@@ -114,6 +125,9 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     size: 0.5 + Math.random(),
   }));
   const floaters: Floater[] = [];
+  let particles: Particle[] = [];
+  let lightningIn = nextLightning(Math.random);
+  let flash = 0;
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let nextFloater = 2;
   let inReach: BoothSlot | undefined;
@@ -249,6 +263,19 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     floaters.splice(0, floaters.length, ...floaters.filter((f) => f.age < 6));
   };
 
+  const updateWeather = (look: WeatherLook, dt: number) => {
+    if (calm) return;
+    particles = fillParticles(particles, look, Math.random);
+    for (const p of particles) moveParticle(p, look.wind, dt, Math.random);
+    flash = Math.max(0, flash - dt * 4);
+    if (!look.lightning) return;
+    lightningIn -= dt;
+    if (lightningIn <= 0) {
+      lightningIn = nextLightning(Math.random);
+      flash = 1;
+    }
+  };
+
   const updateCamera = (dt: number) => {
     const focus = toScreen(player.x, player.y);
     const margin = 40;
@@ -268,7 +295,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     cameraReady = true;
   };
 
-  const draw = (t: number) => {
+  const draw = (t: number, weather: WeatherLook) => {
     // The sky, and clouds drifting slowly behind the midway.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const horizon = (HORIZON - camera.y) * zoom;
@@ -401,6 +428,15 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
     }
 
+    // The weather and the season's drift, over the light.
+    drawWeather(ctx, particles, weather, canvas.clientWidth, canvas.clientHeight);
+    if (flash > 0) {
+      ctx.globalAlpha = flash;
+      ctx.fillStyle = weatherColors.lightning;
+      ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+      ctx.globalAlpha = 1;
+    }
+
     // The prompt over the booth in reach, at full resolution.
     if (inReach?.gameId) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -451,9 +487,11 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       options.onReach(reach);
     }
 
+    const weather = options.weather?.() ?? NO_WEATHER;
     updateFloaters(dt);
+    updateWeather(weather, dt);
     updateCamera(dt);
-    draw(time / 1000);
+    draw(time / 1000, weather);
     frame = requestAnimationFrame(loop);
   };
   frame = requestAnimationFrame(loop);
