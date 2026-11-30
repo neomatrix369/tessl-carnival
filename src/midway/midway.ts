@@ -33,6 +33,20 @@ import { floodlightSpots, type FloodlightLook } from './floodlights';
 import { dress, type Attire } from './attire';
 import { skyAt, type SkyLook } from './sky';
 import {
+  applyMatrix,
+  DEFAULT_VIEW,
+  easeToDefault,
+  inputOnPlane,
+  invertMatrix,
+  isDefaultView,
+  TILT_SPEED,
+  TURN_SPEED,
+  turnView,
+  viewMatrix,
+  type Matrix,
+  type View,
+} from './view';
+import {
   fillParticles,
   moveParticle,
   nextLightning,
@@ -91,6 +105,17 @@ const MOVE_KEYS: Record<string, [number, number]> = {
   KeyD: [1, 0],
 };
 const PLAY_KEYS = new Set(['KeyE', 'Enter', 'Space']);
+/** Keys that turn the plane ([ and ]) and tilt it (- and =). */
+const VIEW_KEYS: Record<string, [number, number]> = {
+  BracketLeft: [-1, 0],
+  BracketRight: [1, 0],
+  Minus: [0, -1],
+  Equal: [0, 1],
+};
+const RESET_VIEW_KEY = 'Digit0';
+/** Radians, and pitch, per CSS pixel dragged. */
+const DRAG_TURN = 0.008;
+const DRAG_TILT = 0.004;
 const DEVCON_URL =
   'https://tessl.io/devcon?utm_source=carnival&utm_medium=midway-billboard&utm_campaign=tessl-carnival';
 const MIN_QUALITY = 0.5;
@@ -159,6 +184,13 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
   let ground: GroundLayer | undefined;
   const camera = { x: 0, y: 0 };
   let cameraReady = false;
+  /** The angle the plane is seen from, turned and tilted by the player. */
+  let angle: View = { ...DEFAULT_VIEW };
+  /** World pixels to view pixels (CSS pixels / zoom), as last drawn. */
+  let toView: Matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+  /** A game waiting for the view to turn back to normal before it opens. */
+  let opening: string | undefined;
+  let drag: { id: number; x: number; y: number } | undefined;
 
   const resize = () => {
     // Sharper than 1.5x costs far more pixels than this flat style gains from it,
@@ -179,9 +211,17 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
   resize();
 
   const play = (booth: BoothSlot | undefined) => {
-    if (!booth?.gameId) return;
+    if (!booth?.gameId || opening) return;
     returnTo = { x: player.x, y: player.y };
-    options.onPlay(booth.gameId);
+    // Games open from the usual view, so turn the midway back first.
+    if (isDefaultView(angle)) options.onPlay(booth.gameId);
+    else {
+      opening = booth.gameId;
+      keys.clear();
+      player.path = [];
+      destination = undefined;
+      drag = undefined;
+    }
   };
 
   const keys = new Set<string>();
@@ -190,6 +230,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     // Arrow keys in a dropdown, such as the weather picker, choose in it rather than walk.
+    if (opening) return;
     if (event.code in MOVE_KEYS && !(event.target instanceof HTMLSelectElement)) {
       keys.add(event.code);
       player.path = [];
@@ -198,6 +239,11 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     } else if (PLAY_KEYS.has(event.code) && !isControl(event.target) && inReach?.gameId) {
       event.preventDefault();
       play(inReach);
+    } else if (event.code in VIEW_KEYS && !isControl(event.target)) {
+      keys.add(event.code);
+      event.preventDefault();
+    } else if (event.code === RESET_VIEW_KEY && !isControl(event.target)) {
+      angle = { ...DEFAULT_VIEW };
     }
   };
   const onKeyUp = (event: KeyboardEvent) => keys.delete(event.code);
@@ -205,10 +251,10 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
 
   const toWorld = (event: PointerEvent): Point => {
     const box = canvas.getBoundingClientRect();
-    return {
-      x: (event.clientX - box.left) / zoom + camera.x,
-      y: (event.clientY - box.top) / zoom + camera.y,
-    };
+    return applyMatrix(invertMatrix(toView), {
+      x: (event.clientX - box.left) / zoom,
+      y: (event.clientY - box.top) / zoom,
+    });
   };
   const boothAt = (point: Point) =>
     map.booths
@@ -231,6 +277,14 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
   };
 
   const onPointerDown = (event: PointerEvent) => {
+    if (opening) return;
+    // A right-drag, or a drag with Shift held, turns and tilts the plane.
+    if (event.button === 2 || event.shiftKey) {
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      canvas.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      return;
+    }
     const point = toWorld(event);
     const booth = boothAt(point);
     if (!booth && billboardAt(point)) {
@@ -249,15 +303,33 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     }
   };
   const onPointerMove = (event: PointerEvent) => {
+    if (drag?.id === event.pointerId) {
+      angle = turnView(
+        angle,
+        (event.clientX - drag.x) * DRAG_TURN,
+        -(event.clientY - drag.y) * DRAG_TILT,
+      );
+      drag = { ...drag, x: event.clientX, y: event.clientY };
+      return;
+    }
     const point = toWorld(event);
     canvas.style.cursor = boothAt(point) || billboardAt(point) ? 'pointer' : 'default';
   };
+
+  const onPointerUp = (event: PointerEvent) => {
+    if (drag?.id === event.pointerId) drag = undefined;
+  };
+  // The right button turns the plane, so it doesn't open the page's menu.
+  const onContextMenu = (event: MouseEvent) => event.preventDefault();
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('contextmenu', onContextMenu);
 
   const updateFloaters = (dt: number) => {
     if (calm) return;
@@ -302,9 +374,12 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     const bottom = (map.width + map.height) * 8 + 30;
     const fit = (target: number, min: number, max: number, size: number) =>
       max - min <= size ? (min + max) / 2 - size / 2 : Math.max(min, Math.min(max - size, target));
+    // Turned or tilted, the midway's edges no longer line up with the
+    // screen's, so keep the player in the middle instead.
+    const turned = !isDefaultView(angle);
     const target = {
-      x: fit(focus.x - view.w / 2, left, right, view.w),
-      y: fit(focus.y - view.h / 2 - 16, top, bottom, view.h),
+      x: turned ? focus.x - view.w / 2 : fit(focus.x - view.w / 2, left, right, view.w),
+      y: turned ? focus.y - view.h / 2 - 16 : fit(focus.y - view.h / 2 - 16, top, bottom, view.h),
     };
     const ease = cameraReady ? 1 - Math.exp(-dt * 5) : 1;
     camera.x += (target.x - camera.x) * ease;
@@ -323,7 +398,10 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     sky.addColorStop(0, look.skyHigh);
     sky.addColorStop(1, look.sky);
     ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, canvas.clientWidth, Math.max(0, horizon + 2));
+    // Turned or tilted, the field's far edge can be anywhere, so the sky
+    // goes behind all of it.
+    const skyBottom = isDefaultView(angle) ? Math.max(0, horizon + 2) : canvas.clientHeight;
+    ctx.fillRect(0, 0, canvas.clientWidth, skyBottom);
     if (look.stars) {
       ctx.fillStyle = palette.star;
       for (const star of stars) {
@@ -346,12 +424,32 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     // Snap the camera to whole device pixels so the pre-drawn ground stays crisp.
     const k = dpr * zoom;
     const cam = { x: Math.round(camera.x * k) / k, y: Math.round(camera.y * k) / k };
-    const visible: Box = { left: cam.x, top: cam.y, right: cam.x + view.w, bottom: cam.y + view.h };
-    ctx.setTransform(k, 0, 0, k, -cam.x * k, -cam.y * k);
+    toView = viewMatrix(
+      angle,
+      { x: cam.x + view.w / 2, y: cam.y + view.h / 2 },
+      { x: view.w / 2, y: view.h / 2 },
+    );
+    const toWorldView = invertMatrix(toView);
+    const corners = [
+      { x: 0, y: 0 },
+      { x: view.w, y: 0 },
+      { x: 0, y: view.h },
+      { x: view.w, y: view.h },
+    ].map((p) => applyMatrix(toWorldView, p));
+    const visible: Box = {
+      left: Math.min(...corners.map((p) => p.x)),
+      top: Math.min(...corners.map((p) => p.y)),
+      right: Math.max(...corners.map((p) => p.x)),
+      bottom: Math.max(...corners.map((p) => p.y)),
+    };
+    const m = toView;
+    const toWorldPixels = () =>
+      ctx.setTransform(k * m.a, k * m.b, k * m.c, k * m.d, k * m.e, k * m.f);
+    toWorldPixels();
     drawField(ctx, visible);
     if (ground) {
       const bounds = groundBounds(map);
-      if (ground.scale === k) {
+      if (ground.scale === k && isDefaultView(angle)) {
         // Pixel for pixel, at a whole-pixel offset, so it stays crisp.
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.drawImage(
@@ -359,7 +457,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
           Math.round((bounds.left - cam.x) * k),
           Math.round((bounds.top - cam.y) * k),
         );
-        ctx.setTransform(k, 0, 0, k, -cam.x * k, -cam.y * k);
+        toWorldPixels();
       } else {
         // A midway too long to pre-draw at full sharpness: stretch it to fit.
         ctx.drawImage(
@@ -456,7 +554,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     }
 
     // The floodlights' light, over the dark, as far as the beams reach.
-    ctx.setTransform(k, 0, 0, k, -cam.x * k, -cam.y * k);
+    toWorldPixels();
     drawFloodlightGlow(
       ctx,
       map,
@@ -479,12 +577,8 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     if (inReach?.gameId) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const c = toScreen(inReach.x + 1, inReach.y + 1);
-      label(
-        ctx,
-        'Press E to play',
-        (c.x - cam.x) * zoom,
-        (c.y - BOOTH_SIGN_HEIGHT - 46 - cam.y) * zoom,
-      );
+      const at = applyMatrix(toView, { x: c.x, y: c.y - BOOTH_SIGN_HEIGHT - 46 });
+      label(ctx, 'Press E to play', at.x * zoom, at.y * zoom);
     }
   };
 
@@ -506,13 +600,33 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       resize();
     }
 
+    if (opening) {
+      // Turn back to the usual view, then open the game.
+      angle = calm ? { ...DEFAULT_VIEW } : easeToDefault(angle, 1 - Math.exp(-dt * 8));
+      if (isDefaultView(angle)) {
+        const gameId = opening;
+        opening = undefined;
+        options.onPlay(gameId);
+      }
+    }
+
     let right = 0;
     let down = 0;
+    let turn = 0;
+    let tilt = 0;
     for (const code of keys) {
-      right += MOVE_KEYS[code][0];
-      down += MOVE_KEYS[code][1];
+      if (code in VIEW_KEYS) {
+        turn += VIEW_KEYS[code][0];
+        tilt += VIEW_KEYS[code][1];
+      } else {
+        right += MOVE_KEYS[code][0];
+        down += MOVE_KEYS[code][1];
+      }
     }
-    const direction = inputDirection(Math.sign(right), Math.sign(down));
+    if (turn !== 0 || tilt !== 0)
+      angle = turnView(angle, Math.sign(turn) * TURN_SPEED * dt, Math.sign(tilt) * TILT_SPEED * dt);
+    const onPlane = inputOnPlane(angle, Math.sign(right), Math.sign(down));
+    const direction = inputDirection(onPlane.x, onPlane.y);
     if (direction.x !== 0 || direction.y !== 0) walk(map, player, direction, dt);
     else if (player.path.length > 0) followPath(player, dt);
     else player.walking = false;
@@ -536,6 +650,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
 
   return {
     walkTo(gameId) {
+      if (opening) return;
       const booth = map.booths.find((b) => b.gameId === gameId);
       if (booth) walkToBooth(booth);
     },
@@ -547,6 +662,9 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       window.removeEventListener('blur', onBlur);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('contextmenu', onContextMenu);
     },
   };
 }
