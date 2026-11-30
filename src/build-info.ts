@@ -19,7 +19,19 @@ export interface BuildInfo {
   repoUrl?: string;
   /** The GitHub Actions run that built it, when one did. */
   run?: { url: string; number: string; workflow?: string; actor?: string };
+  /** The changes before `sha` on its branch, newest first. */
+  history: Change[];
 }
+
+/** One earlier change on the branch: a commit, when it was made and its message. */
+export interface Change {
+  sha: string;
+  commitDate: string;
+  subject: string;
+}
+
+/** How many earlier changes the build panel lists. */
+export const HISTORY_LENGTH = 10;
 
 /** Runs `git <args>` and returns its trimmed output, or undefined if it fails. */
 export type Git = (args: string) => string | undefined;
@@ -62,7 +74,27 @@ export function collectBuildInfo(
     builtAt: now.toISOString(),
     repoUrl,
     run,
+    history: sha ? parseHistory(git(historyArgs(sha))) : [],
   };
+}
+
+const FIELD = '\x1f';
+
+/**
+ * The `git log` arguments for the changes before `sha`. `--first-parent`
+ * keeps each merged pull request as one change, not the commits inside it.
+ */
+export function historyArgs(sha: string): string {
+  return `log --first-parent --skip=1 -n ${HISTORY_LENGTH} --format=%H%x1f%cI%x1f%s ${sha}`;
+}
+
+/** Reads the output of `historyArgs` into changes, skipping lines it can't read. */
+export function parseHistory(log: string | undefined): Change[] {
+  return (log ?? '')
+    .split('\n')
+    .map((line) => line.split(FIELD))
+    .filter((fields) => fields.length === 3 && /^[0-9a-f]{7,}$/.test(fields[0]))
+    .map(([sha, commitDate, subject]) => ({ sha, commitDate, subject }));
 }
 
 /** The issue and pull request numbers a commit message names, like #12. */
@@ -84,22 +116,32 @@ export interface BuildDetail {
   time?: boolean;
 }
 
-/** The rows of the build panel, in the order they show. */
-export function buildDetails(info: BuildInfo): BuildDetail[] {
-  const repo = info.repoUrl;
+/** The rows that describe one change: its commit, when, its message and what it names. */
+export function changeDetails(
+  change: Partial<Change>,
+  repo: string | undefined,
+  dirty = false,
+): BuildDetail[] {
   const rows: BuildDetail[] = [
     {
       label: 'Commit',
-      value: info.sha ? `${info.sha}${info.dirty ? ' (with uncommitted changes)' : ''}` : 'unknown',
-      href: repo && info.sha ? `${repo}/commit/${info.sha}` : undefined,
+      value: change.sha ? `${change.sha}${dirty ? ' (with uncommitted changes)' : ''}` : 'unknown',
+      href: repo && change.sha ? `${repo}/commit/${change.sha}` : undefined,
     },
   ];
-  if (info.commitDate) rows.push({ label: 'Committed', value: info.commitDate, time: true });
-  if (info.subject) rows.push({ label: 'Message', value: info.subject });
-  for (const n of referencedNumbers(info.subject)) {
+  if (change.commitDate) rows.push({ label: 'Committed', value: change.commitDate, time: true });
+  if (change.subject) rows.push({ label: 'Message', value: change.subject });
+  for (const n of referencedNumbers(change.subject)) {
     // GitHub sends /issues/<n> on to the pull request when <n> is one.
     rows.push({ label: 'Issue or PR', value: `#${n}`, href: repo && `${repo}/issues/${n}` });
   }
+  return rows;
+}
+
+/** The rows of the build panel, in the order they show. */
+export function buildDetails(info: BuildInfo): BuildDetail[] {
+  const repo = info.repoUrl;
+  const rows = changeDetails(info, repo, info.dirty);
   if (info.branch) {
     rows.push({
       label: 'Branch',

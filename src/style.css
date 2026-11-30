@@ -347,3 +347,34 @@ kbd {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.build-history {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--color-muted) 40%, transparent);
+}
+
+.build-history details {
+  margin: 0 0 4px;
+}
+
+.build-history summary {
+  overflow: hidden;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.build-history summary code {
+  color: var(--color-accent);
+  font-weight: bold;
+}
+
+.build-history details[open] summary {
+  margin-bottom: 8px;
+  white-space: normal;
+}
+
+.build-history details dl {
+  padding-left: 16px;
+}
