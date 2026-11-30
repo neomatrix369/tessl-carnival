@@ -86,6 +86,13 @@ mist. The season adds blossom in spring, floating seeds in summer, and leaves
 and a breeze in autumn; the wind slants the rain and carries everything sideways.
 With reduced motion turned on, only the mist shows.
 
+Floodlights stand in the four corners of the midway and light it by how well
+you can see: they're off in daylight, part way up at dawn and in the evening,
+and full at night. Fog, heavy rain or snow turn them up, even by day. Their warm
+light falls only inside the hedge, so the field round the carnival stays dark.
+A second badge, beside the first, says whether the floodlights are on and how
+bright they are.
+
 You grow your carnival by adding games through your factory. Each game lives in
 its own folder, and the midway finds it there, so a new game touches no shared
 file. Several games can be built at once without clashing, and everyone ends the

@@ -125,3 +125,13 @@ export const seasonWashes = {
   autumn: 'rgba(214, 110, 30, 0.16)',
   winter: 'rgba(225, 240, 255, 0.24)',
 } as const;
+
+/** The floodlights' masts, their lamps, and the warm light they lay over the midway. */
+export const floodlightColors = {
+  mast: '#8a849c',
+  mastShade: '#655f78',
+  lampOff: palette.metalShade,
+  lamp: '#fff4d6',
+  light: 'rgba(255, 228, 170, 1)',
+  fade: 'rgba(255, 228, 170, 0)',
+} as const;

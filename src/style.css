@@ -155,12 +155,26 @@ kbd {
   font-weight: bold;
 }
 
-.midway-conditions {
+.midway-badges {
+  position: absolute;
   top: 16px;
   left: 50%;
-  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 8px;
   width: max-content;
-  max-width: min(440px, calc(100vw - 520px));
+  max-width: calc(100vw - 520px);
+  transform: translateX(-50%);
+}
+
+.midway-badges .midway-conditions {
+  position: static;
+}
+
+.midway-conditions {
+  max-width: 440px;
   padding: 6px 12px;
   font-size: 13px;
 }
@@ -280,10 +294,12 @@ kbd {
 }
 
 @media (max-width: 960px) {
-  .midway-conditions {
+  .midway-badges {
     top: auto;
     bottom: 16px;
     left: 16px;
+    justify-content: flex-start;
+    align-items: flex-end;
     max-width: calc(100vw - 32px);
     transform: none;
   }

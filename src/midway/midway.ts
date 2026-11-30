@@ -8,12 +8,15 @@ import {
   drawBunting,
   drawCloud,
   drawFloaters,
+  drawFloodlight,
+  drawFloodlightGlow,
   drawFrontHedge,
   drawField,
   drawGroundLayer,
   drawProp,
   drawWeather,
   drawWalker,
+  floodlightBounds,
   groundBounds,
   HORIZON,
   label,
@@ -25,6 +28,7 @@ import {
   type Floater,
   type GroundLayer,
 } from './render';
+import { floodlightSpots, type FloodlightLook } from './floodlights';
 import { skyAt, type SkyLook } from './sky';
 import {
   fillParticles,
@@ -62,6 +66,8 @@ export interface MidwayOptions {
   sky?(): SkyLook;
   /** The rain, snow, wind and season's drift to draw, checked every frame. Defaults to none. */
   weather?(): WeatherLook;
+  /** The floodlights round the midway, checked every frame. Defaults to off. */
+  floodlights?(): FloodlightLook;
 }
 
 export interface MidwayControls {
@@ -85,6 +91,7 @@ const DEVCON_URL =
   'https://tessl.io/devcon?utm_source=carnival&utm_medium=midway-billboard&utm_campaign=tessl-carnival';
 const MIN_QUALITY = 0.5;
 const NO_WEATHER: WeatherLook = { rain: 0, snow: 0, drift: 0, wind: 0, fog: 0, lightning: false };
+const LIGHTS_OFF: FloodlightLook = { on: false, brightness: 0 };
 
 /** Where the player stood when they last left the midway, for this page load. */
 let returnTo: Point | undefined;
@@ -111,6 +118,11 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       name: '',
     })),
   ];
+  const masts = floodlightSpots(map).map((spot) => ({
+    spot,
+    depth: spot.x + spot.y,
+    box: floodlightBounds(spot),
+  }));
   const strolls = strollTiles(map);
   const visitors = createVisitors(map, 9, Math.random);
   const clouds: Cloud[] = Array.from({ length: 9 }, (_, i) => ({
@@ -295,7 +307,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     cameraReady = true;
   };
 
-  const draw = (t: number, weather: WeatherLook) => {
+  const draw = (t: number, weather: WeatherLook, lights: FloodlightLook) => {
     // The sky, and clouds drifting slowly behind the midway.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const horizon = (HORIZON - camera.y) * zoom;
@@ -411,6 +423,14 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
         : () => drawProp(ctx, prop!, t);
       drawables.push({ depth, box, draw: () => faded(box, depth, paint) });
     }
+    for (const mast of masts) {
+      const { spot, depth, box } = mast;
+      drawables.push({
+        depth,
+        box,
+        draw: () => faded(box, depth, () => drawFloodlight(ctx, spot, lights.brightness)),
+      });
+    }
     drawables
       .filter((d) => onScreen(d.box))
       .sort((a, b) => a.depth - b.depth)
@@ -427,6 +447,16 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       ctx.fillStyle = wash;
       ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
     }
+
+    // The floodlights' light, over the dark, only inside the hedge.
+    ctx.setTransform(k, 0, 0, k, -cam.x * k, -cam.y * k);
+    drawFloodlightGlow(
+      ctx,
+      map,
+      masts.map((m) => m.spot),
+      lights.brightness,
+    );
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // The weather and the season's drift, over the light.
     drawWeather(ctx, particles, weather, canvas.clientWidth, canvas.clientHeight);
@@ -491,7 +521,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     updateFloaters(dt);
     updateWeather(weather, dt);
     updateCamera(dt);
-    draw(time / 1000, weather);
+    draw(time / 1000, weather, options.floodlights?.() ?? LIGHTS_OFF);
     frame = requestAnimationFrame(loop);
   };
   frame = requestAnimationFrame(loop);
