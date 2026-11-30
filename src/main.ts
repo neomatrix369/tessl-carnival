@@ -314,7 +314,8 @@ function renderBuildBadge() {
 
   badge.querySelector('dl')!.replaceWith(detailList(rows));
 
-  // Earlier changes start collapsed, and opening one closes the one before.
+  // Earlier changes start collapsed, showing only what each one does. Opening
+  // one shows its commit, message and issue or PR, and closes the one before.
   if (info.history.length > 0) {
     const earlier = document.createElement('section');
     earlier.className = 'build-history';
@@ -325,9 +326,7 @@ function renderBuildBadge() {
       const item = document.createElement('details');
       item.name = 'build-history';
       const summary = document.createElement('summary');
-      const sha = document.createElement('code');
-      sha.textContent = change.sha.slice(0, 7);
-      summary.append(sha, ` ${change.subject}`);
+      summary.textContent = change.title;
       item.append(summary, detailList(changeDetails(change, info.repoUrl)));
       earlier.append(item);
     }

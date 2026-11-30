@@ -125,11 +125,12 @@ session with a different carnival.
 
 Every merge to `main` redeploys your carnival, so your factory's work shows up
 at the same link. To see which change is live, click the **Build** badge in the
-bottom right corner: it shows the commit the site was built from, when that
-commit was made, the issue or pull request its message names, and the GitHub
-Actions run that built and deployed it. Below that, **Earlier changes** lists
-the ten changes before it on the branch, collapsed: open one to see the same
-details for that change.
+bottom right corner: it says what the change does, in the words of its pull
+request's title, then the commit the site was built from, when that commit was
+made, its message, the issue or pull request it names, and the GitHub Actions
+run that built and deployed it. Below that, **Earlier changes** lists the ten
+changes before it on the branch by title, collapsed: open one to see its commit,
+message and issue or pull request.
 
 **Run it on your laptop instead.** You need git and Node 22.13 or later. In
 your clone:
