@@ -4,6 +4,7 @@ import {
   lookUpPlace,
   lookUpWeather,
   placeFromTimeZone,
+  shownConditions,
   weatherName,
 } from './conditions';
 
@@ -115,5 +116,35 @@ describe('lookUpWeather', () => {
   it('has no weather when the lookup fails', async () => {
     expect(await lookUpWeather(0, 0, answer({}, false))).toBeUndefined();
     expect(await lookUpWeather(0, 0, answer({ current: {} }))).toBeUndefined();
+  });
+});
+
+describe('shownConditions', () => {
+  const november = new Date(2026, 10, 30, 22, 0);
+  const london = { name: 'London', latitude: 51.5, longitude: -0.1 };
+  const rain = { name: 'Rain', temperature: 52, unit: '°F' };
+
+  it("shows the visitor's own weather, season and temperature when nothing is chosen", () => {
+    const shown = shownConditions(november, london, rain, {});
+    expect(shown).toMatchObject({ weather: 'Rain', season: 'autumn' });
+    expect(shown.celsius).toBeCloseTo(11.1, 1);
+  });
+
+  it('shows what was chosen, and drops the real temperature', () => {
+    expect(shownConditions(november, london, rain, { weather: 'Snow' })).toEqual({
+      weather: 'Snow',
+      season: 'autumn',
+      celsius: undefined,
+    });
+    expect(shownConditions(november, london, rain, { season: 'summer' })).toEqual({
+      weather: 'Rain',
+      season: 'summer',
+      celsius: undefined,
+    });
+  });
+
+  it('turns the season round south of the equator', () => {
+    const sydney = { name: 'Sydney', latitude: -33.9 };
+    expect(shownConditions(november, sydney, undefined, {}).season).toBe('spring');
   });
 });

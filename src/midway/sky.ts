@@ -16,6 +16,8 @@ export interface SkyLook {
   stars: boolean;
 }
 
+export const SEASONS = Object.keys(seasonWashes) as Season[];
+
 /** The time of day at a local hour, 0 to 24, minutes as a fraction. */
 export function timeOfDay(hour: number): TimeOfDay {
   if (hour < 5) return 'night';
