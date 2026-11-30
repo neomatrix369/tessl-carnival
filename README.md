@@ -90,17 +90,18 @@ People on the midway dress for it as well. In the warm they wear shorts and
 bare arms, on a mild day long sleeves, and in the cold jackets. Rain or drizzle
 brings out umbrellas and yellow raincoats, and snow means warm jackets and
 beanies. Your temperature decides how warm the clothes are when it's known;
-otherwise the season does. Under the badge, the **Weather** and **Season**
-dropdowns let you try other weather and seasons on the map and its people, and
-**Current** goes back to your own.
+otherwise the season does. Under the badge, the **Weather**, **Season** and
+**Time of day** dropdowns let you try other weather, seasons and times of day on
+the map, its people and its floodlights, and **Current** goes back to your own.
 
 Floodlights stand in the four corners of the midway and light it by how well
 you can see: they're off in daylight, part way up at dawn and in the evening,
 and full at night. Fog, heavy rain or snow turn them up, even by day. Each mast's
 lamps burn white with a glare round them and throw a beam in toward the middle,
 faint in clear air and plainer in fog, rain or snow. The beams lay pools of warm
-light on the ground that meet in the middle and fall off toward the hedge, so
-the field round the carnival stays dark. The same badge ends by saying whether
+light on the ground that meet in the middle and fade out the way real light
+does, dimming with distance and with the slant it lands at, so the beams alone
+decide where the light reaches and the field beyond them stays dark. The same badge ends by saying whether
 the floodlights are on and how bright they are.
 
 You grow your carnival by adding games through your factory. Each game lives in

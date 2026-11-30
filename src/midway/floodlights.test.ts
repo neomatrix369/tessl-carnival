@@ -5,6 +5,9 @@ import {
   floodlights,
   floodlightsAt,
   floodlightSpots,
+  groundLight,
+  groundLightStops,
+  LAMP_HEIGHT,
 } from './floodlights';
 
 const CLEAR = { fog: 0, rain: 0, snow: 0 };
@@ -82,5 +85,43 @@ describe('floodlightAim', () => {
       const { point, radius } = floodlightAim(spot, map);
       expect(Math.hypot(12 - point.x, 11 - point.y)).toBeLessThan(radius);
     }
+  });
+});
+
+describe('groundLight', () => {
+  const reach = 6;
+  const radius = 8;
+
+  it('is brightest in the middle of the pool and gone past its edge', () => {
+    expect(groundLight(0, reach, radius)).toBe(1);
+    expect(groundLight(radius, reach, radius)).toBe(0);
+    expect(groundLight(radius + 3, reach, radius)).toBe(0);
+  });
+
+  it('fades smoothly and steadily outward, with no hard edge', () => {
+    const stops = groundLightStops(reach, radius, 40);
+    for (let i = 1; i < stops.length; i++) {
+      expect(stops[i][1]).toBeLessThanOrEqual(stops[i - 1][1]);
+      expect(stops[i - 1][1] - stops[i][1]).toBeLessThan(0.15);
+    }
+  });
+
+  it('follows the inverse square law inside the beam', () => {
+    // Near the axis the beam is full, so only distance and slant dim the light.
+    const along = LAMP_HEIGHT ** 2 + reach ** 2;
+    const s = 1;
+    const expected = (along / (along + s * s)) ** 1.5;
+    expect(groundLight(s, reach, radius)).toBeCloseTo(expected, 6);
+  });
+
+  it('is the same either side of the middle', () => {
+    expect(groundLight(-3, reach, radius)).toBe(groundLight(3, reach, radius));
+  });
+
+  it('gives gradient stops from the middle out to the edge', () => {
+    const stops = groundLightStops(reach, radius, 4);
+    expect(stops.map(([at]) => at)).toEqual([0, 0.25, 0.5, 0.75, 1]);
+    expect(stops[0][1]).toBe(1);
+    expect(stops[4][1]).toBe(0);
   });
 });

@@ -455,7 +455,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
     }
 
-    // The floodlights' light, over the dark, only inside the hedge.
+    // The floodlights' light, over the dark, as far as the beams reach.
     ctx.setTransform(k, 0, 0, k, -cam.x * k, -cam.y * k);
     drawFloodlightGlow(
       ctx,

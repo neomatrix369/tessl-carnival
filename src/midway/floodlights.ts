@@ -83,3 +83,41 @@ export function floodlightAim(
     radius: (w + h) / 5,
   };
 }
+
+/** How high a mast's lamps stand over the ground, in tiles. */
+export const LAMP_HEIGHT = 4;
+
+/**
+ * How much light a mast's lamps lay on the ground `offset` tiles out from the
+ * middle of their pool, 1 there and 0 past the pool's edge. It follows a real
+ * lamp: the light spreads with the square of the distance it travels, lands
+ * more thinly where it strikes the ground at a slant, and the beam's edge
+ * softens out instead of stopping at a line. `reach` is how far the lamps are
+ * from the pool's middle along the ground, and `radius` how wide the pool is.
+ */
+export function groundLight(offset: number, reach: number, radius: number): number {
+  const along = LAMP_HEIGHT * LAMP_HEIGHT + reach * reach;
+  const off = Math.abs(offset);
+  if (off >= radius) return 0;
+  const lit = (s: number) => {
+    const travel = Math.sqrt(along + s * s);
+    // How far off the beam's axis the light goes, against the beam's half-width.
+    const angle = Math.acos(Math.sqrt(along) / travel) / Math.atan(radius / Math.sqrt(along));
+    const beam = angle < 0.4 ? 1 : 1 - smoothstep((angle - 0.4) / 0.6);
+    return (beam * LAMP_HEIGHT) / travel ** 3;
+  };
+  return lit(off) / lit(0);
+}
+
+function smoothstep(t: number): number {
+  const c = Math.min(1, Math.max(0, t));
+  return c * c * (3 - 2 * c);
+}
+
+/** `groundLight` across a pool, as `steps + 1` gradient stops from the middle out. */
+export function groundLightStops(reach: number, radius: number, steps = 8): [number, number][] {
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const at = i / steps;
+    return [at, groundLight(at * radius, reach, radius)];
+  });
+}

@@ -20,10 +20,10 @@ import {
   type Weather,
 } from './conditions';
 import { registry } from './games';
-import { floodlightDetails, floodlightsAt } from './midway/floodlights';
+import { floodlightDetails, floodlights } from './midway/floodlights';
 import { startMidway } from './midway/midway';
 import { attireFor } from './midway/attire';
-import { SEASONS, skyLook, timeOfDay, type Season } from './midway/sky';
+import { SEASONS, skyLook, TIMES_OF_DAY, type Season, type TimeOfDay } from './midway/sky';
 import { WEATHER_NAMES, weatherLook } from './midway/weather';
 import type { BoothSlot } from './midway/world';
 import { carnivalLink, REPO_URL, shareLinks } from './share';
@@ -48,18 +48,20 @@ const conditionsReady = lookUpPlace(timeZone, fetch).then(async (place) => {
   }
 });
 
-/** Weather and a season picked to try out on the midway, kept for this page load. */
+/** Weather, a season and a time of day picked to try out on the midway, kept for this page load. */
 const chosen: ChosenConditions = {};
 
 const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
 
 /**
- * Fills the weather and season dropdowns, each starting with "Current", and
- * keeps `chosen` in step with them. The Current button goes back to both.
+ * Fills the weather, season and time of day dropdowns, each starting with
+ * "Current", and keeps `chosen` in step with them. The Current button goes
+ * back to all three.
  */
 function setUpConditionsPicker(picker: HTMLElement) {
   const weather = picker.querySelector<HTMLSelectElement>('[name="weather"]')!;
   const when = picker.querySelector<HTMLSelectElement>('[name="season"]')!;
+  const time = picker.querySelector<HTMLSelectElement>('[name="time"]')!;
   const current = picker.querySelector<HTMLButtonElement>('.midway-current')!;
   const fill = (select: HTMLSelectElement, values: readonly string[]) => {
     select.replaceChildren(new Option('Current', ''));
@@ -67,10 +69,13 @@ function setUpConditionsPicker(picker: HTMLElement) {
   };
   fill(weather, WEATHER_NAMES);
   fill(when, SEASONS);
+  fill(time, TIMES_OF_DAY);
   const show = () => {
     weather.value = chosen.weather ?? '';
     when.value = chosen.season ?? '';
-    current.disabled = chosen.weather === undefined && chosen.season === undefined;
+    time.value = chosen.time ?? '';
+    current.disabled =
+      chosen.weather === undefined && chosen.season === undefined && chosen.time === undefined;
   };
   weather.addEventListener('change', () => {
     chosen.weather = weather.value || undefined;
@@ -80,15 +85,20 @@ function setUpConditionsPicker(picker: HTMLElement) {
     chosen.season = (when.value || undefined) as Season | undefined;
     show();
   });
+  time.addEventListener('change', () => {
+    chosen.time = (time.value || undefined) as TimeOfDay | undefined;
+    show();
+  });
   current.addEventListener('click', () => {
     delete chosen.weather;
     delete chosen.season;
+    delete chosen.time;
     show();
   });
   show();
 }
 
-/** What the midway shows now: the chosen weather and season, or the visitor's own. */
+/** What the midway shows now: the chosen weather, season and time of day, or the visitor's own. */
 const shownNow = () => shownConditions(new Date(), conditions.place, conditions.weather, chosen);
 
 /** The weather to draw on the midway now, for the shown weather and season. */
@@ -97,8 +107,8 @@ const weatherNow = () => {
   return weatherLook(shown.weather, shown.season);
 };
 
-/** The floodlights now, for the time of day and how well the weather lets you see. */
-const floodlightsNow = () => floodlightsAt(new Date(), weatherNow());
+/** The floodlights now, for the shown time of day and how well the weather lets you see. */
+const floodlightsNow = () => floodlights(shownNow().time, weatherNow());
 
 /** Fills a badge's list with label and value rows. */
 function showDetails(badge: HTMLElement, rows: ConditionsDetail[]) {
@@ -157,9 +167,10 @@ function renderMidway() {
       <div class="midway-badges">
         <aside class="midway-conditions" aria-label="Date, time, place, weather and floodlights">
           <dl></dl>
-          <div class="midway-picker" role="group" aria-label="Try other weather">
+          <div class="midway-picker" role="group" aria-label="Try other weather, seasons and times of day">
             <label>Weather <select name="weather"></select></label>
             <label>Season <select name="season"></select></label>
+            <label>Time of day <select name="time"></select></label>
             <button type="button" class="midway-current">Current</button>
           </div>
         </aside>
@@ -214,9 +225,8 @@ function renderMidway() {
     onPlay: (gameId) => (location.hash = `#/play/${gameId}`),
     onReach: showBooth,
     sky: () => {
-      const now = new Date();
-      const shown = shownConditions(now, conditions.place, conditions.weather, chosen);
-      return skyLook(timeOfDay(now.getHours() + now.getMinutes() / 60), shown.season);
+      const shown = shownNow();
+      return skyLook(shown.time, shown.season);
     },
     weather: weatherNow,
     floodlights: floodlightsNow,
