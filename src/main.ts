@@ -18,7 +18,8 @@ import {
 } from './conditions';
 import { registry } from './games';
 import { startMidway } from './midway/midway';
-import { skyAt } from './midway/sky';
+import { season, skyAt } from './midway/sky';
+import { weatherLook } from './midway/weather';
 import type { BoothSlot } from './midway/world';
 import { carnivalLink, REPO_URL, shareLinks } from './share';
 
@@ -138,6 +139,11 @@ function renderMidway() {
     onPlay: (gameId) => (location.hash = `#/play/${gameId}`),
     onReach: showBooth,
     sky: () => skyAt(new Date(), conditions.place?.latitude),
+    weather: () =>
+      weatherLook(
+        conditions.weather?.name,
+        season(new Date().getMonth(), conditions.place?.latitude),
+      ),
   });
   stop = () => {
     clearInterval(clock);

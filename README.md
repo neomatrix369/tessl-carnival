@@ -79,6 +79,13 @@ the season. The location is the city your browser's time zone names, and the
 weather and latitude come from [Open-Meteo](https://open-meteo.com/); if that
 can't be reached, the badge says "Unknown" for what it couldn't find.
 
+The weather and the season show on the map too, kept faint so the midway stays
+easy to see: a drizzle is a few light drops and a storm is heavy rain with the
+odd flash of lightning, snow drifts down, and fog or an overcast sky lays a grey
+mist. The season adds blossom in spring, floating seeds in summer, and leaves
+and a breeze in autumn; the wind slants the rain and carries everything sideways.
+With reduced motion turned on, only the mist shows.
+
 You grow your carnival by adding games through your factory. Each game lives in
 its own folder, and the midway finds it there, so a new game touches no shared
 file. Several games can be built at once without clashing, and everyone ends the

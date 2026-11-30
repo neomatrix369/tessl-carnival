@@ -1,6 +1,7 @@
 import { canvasFont, theme } from '../carnival';
 import bannerUrl from './aidevcon-banner.png';
-import { palette } from './palette';
+import { palette, weatherColors } from './palette';
+import type { Particle, WeatherLook } from './weather';
 import {
   CART_KINDS,
   toScreen,
@@ -1736,6 +1737,66 @@ export function drawFloaters(ctx: Ctx, floaters: readonly Floater[]) {
     oval(ctx, f.x + sway - 1.8, f.y - 2.5, 1.4, 2, 'rgba(255,255,255,0.6)');
   }
   ctx.globalAlpha = 1;
+}
+
+/**
+ * Rain, snow and the season's leaves, blossom or seeds, drawn over the whole
+ * view in CSS pixels, and a mist when the weather has one. Kept faint on purpose.
+ */
+export function drawWeather(
+  ctx: Ctx,
+  particles: readonly Particle[],
+  look: WeatherLook,
+  width: number,
+  height: number,
+) {
+  if (look.fog > 0) {
+    ctx.globalAlpha = look.fog * 0.4;
+    ctx.fillStyle = weatherColors.fog;
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalAlpha = 1;
+  }
+  const slant = look.wind * 0.35;
+  ctx.lineCap = 'round';
+  for (const p of particles) {
+    const x = p.x * width;
+    const y = p.y * height;
+    const pick = (colors: readonly string[]) => colors[Math.floor(p.size * colors.length)];
+    switch (p.kind) {
+      case 'rain': {
+        const length = 8 + p.size * 8;
+        ctx.strokeStyle = weatherColors.rain;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - slant * length, y - length);
+        ctx.stroke();
+        break;
+      }
+      case 'snow':
+        oval(ctx, x, y, 1 + p.size * 1.5, 1 + p.size * 1.5, weatherColors.snow);
+        break;
+      case 'leaf':
+        ctx.save();
+        ctx.globalAlpha = 0.75;
+        ctx.translate(x, y);
+        ctx.rotate(p.phase);
+        oval(ctx, 0, 0, 4 + p.size * 2, 2 + p.size, pick(weatherColors.leaves));
+        ctx.restore();
+        break;
+      case 'petal':
+        ctx.save();
+        ctx.globalAlpha = 0.7;
+        ctx.translate(x, y);
+        ctx.rotate(p.phase);
+        oval(ctx, 0, 0, 2.5 + p.size, 1.5 + p.size * 0.5, pick(weatherColors.petals));
+        ctx.restore();
+        break;
+      case 'seed':
+        oval(ctx, x, y, 1.2, 1.2, weatherColors.seed);
+        break;
+    }
+  }
 }
 
 // ── Everything else ───────────────────────────────────────────────────────
