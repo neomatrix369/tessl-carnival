@@ -37,7 +37,7 @@ import {
   type GroundLayer,
   type Look,
 } from './render';
-import { floodlightSpots, type FloodlightLook } from './floodlights';
+import { floodlightFacing, floodlightSpots, type FloodlightLook } from './floodlights';
 import { dress, type Attire } from './attire';
 import { skyAt, type SkyLook } from './sky';
 import {
@@ -172,6 +172,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
   ];
   const masts = floodlightSpots(map).map((spot) => ({
     spot,
+    facing: floodlightFacing(spot, map),
     foot: toScreen(spot.x, spot.y),
     bounds: () => floodlightBounds(spot),
   }));
@@ -618,8 +619,8 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
         : () => drawProp(ctx, prop!, t);
       add(foot, bounds, paint);
     }
-    for (const { spot, foot, bounds } of masts)
-      add(foot, bounds, () => drawFloodlight(ctx, spot, lights.brightness));
+    for (const { spot, facing, foot, bounds } of masts)
+      add(foot, bounds, () => drawFloodlight(ctx, spot, facing, lights.brightness));
     for (const { spot, out, foot, bounds } of trees)
       add(foot, bounds, () => drawTree(ctx, spot), true, side(out));
     for (const { piece, out, foot, bounds } of hedges)
@@ -656,13 +657,16 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
     }
 
-    // The floodlights' light, over the dark, as far as the beams reach.
-    toWorldPixels();
+    // The floodlights' light, over the dark, as far as the beams reach. The
+    // lamps stand upright on their masts, so it's drawn in view pixels.
+    ctx.setTransform(k, 0, 0, k, 0, 0);
     drawFloodlightGlow(
       ctx,
       map,
-      masts.map((m) => m.spot),
+      masts.map((mast) => mast.spot),
       lights.brightness,
+      angle,
+      m,
       Math.max(weather.fog, weather.rain, weather.snow),
     );
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
