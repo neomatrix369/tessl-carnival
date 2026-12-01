@@ -4,13 +4,18 @@ import {
   boxThrough,
   DEFAULT_VIEW,
   easeToDefault,
+  facesViewer,
   facingOnScreen,
+  groundFlatten,
   inputOnPlane,
   invertMatrix,
   isDefaultView,
+  leanMatrix,
   MAX_PITCH,
   MIN_PITCH,
   MIN_STAND,
+  multiplyMatrix,
+  planeAxis,
   standMatrix,
   standScale,
   turnView,
@@ -105,6 +110,133 @@ describe('standMatrix', () => {
       // Left stays left, so signs read the right way round.
       expect(applyMatrix(m, { x: foot.x - 10, y: foot.y }).x).toBeCloseTo(base.x - 10);
     }
+  });
+});
+
+describe('leanMatrix', () => {
+  const foot = { x: 120, y: 80 };
+  const views = [
+    { yaw: 0.5, pitch: 0.7 },
+    { yaw: Math.PI / 2, pitch: 0.5 },
+    { yaw: Math.PI, pitch: 0.3 },
+    { yaw: -2.4, pitch: MAX_PITCH },
+  ];
+
+  it('changes nothing in the usual view', () => {
+    const ground = viewMatrix(DEFAULT_VIEW, center, screen);
+    const lean = leanMatrix(DEFAULT_VIEW, ground, foot);
+    for (const p of [foot, { x: 90, y: 30 }]) {
+      const q = applyMatrix(lean, p);
+      expect(q.x).toBeCloseTo(p.x);
+      expect(q.y).toBeCloseTo(p.y);
+    }
+  });
+
+  it('lays a footprint on the turned ground, where the ground has it', () => {
+    for (const view of views) {
+      const ground = viewMatrix(view, center, screen);
+      const stand = standMatrix(view, ground, foot);
+      const lean = leanMatrix(view, ground, foot);
+      for (const p of [
+        foot,
+        { x: foot.x + 32, y: foot.y - 16 },
+        { x: foot.x - 20, y: foot.y + 9 },
+      ]) {
+        const drawn = applyMatrix(stand, applyMatrix(lean, p));
+        const onGround = applyMatrix(ground, p);
+        expect(drawn.x).toBeCloseTo(onGround.x);
+        expect(drawn.y).toBeCloseTo(onGround.y);
+      }
+    }
+  });
+});
+
+describe('facesViewer', () => {
+  const lean = (view: { yaw: number; pitch: number }) => {
+    const ground = viewMatrix(view, center, screen);
+    return leanMatrix(view, ground, center);
+  };
+
+  it('sees the two near sides in the usual view', () => {
+    const m = lean(DEFAULT_VIEW);
+    expect(facesViewer(m, 0, 1)).toBe(true);
+    expect(facesViewer(m, 1, 0)).toBe(true);
+    expect(facesViewer(m, 0, -1)).toBe(false);
+    expect(facesViewer(m, -1, 0)).toBe(false);
+  });
+
+  it('sees the far sides from round the back', () => {
+    const m = lean({ yaw: Math.PI, pitch: 0.6 });
+    expect(facesViewer(m, 0, -1)).toBe(true);
+    expect(facesViewer(m, -1, 0)).toBe(true);
+    expect(facesViewer(m, 0, 1)).toBe(false);
+    expect(facesViewer(m, 1, 0)).toBe(false);
+  });
+
+  it('sees exactly two sides of a box from any angle but square on', () => {
+    for (let yaw = -3; yaw <= 3; yaw += 0.37) {
+      const m = lean({ yaw, pitch: 0.45 });
+      const seen = [
+        [0, 1],
+        [1, 0],
+        [0, -1],
+        [-1, 0],
+      ].filter(([x, y]) => facesViewer(m, x, y));
+      expect(seen).toHaveLength(2);
+      // Never two opposite sides.
+      expect(seen[0][0] + seen[1][0] !== 0 || seen[0][1] + seen[1][1] !== 0).toBe(true);
+    }
+  });
+});
+
+describe('planeAxis', () => {
+  it('runs a sign down-right, as it was drawn, in the usual view', () => {
+    const ground = viewMatrix(DEFAULT_VIEW, center, screen);
+    const axis = planeAxis(leanMatrix(DEFAULT_VIEW, ground, center));
+    expect(axis.x).toBeCloseTo(0.894, 3);
+    expect(axis.y).toBeCloseTo(0.447, 3);
+  });
+
+  it('turns a sign with the ground, and keeps it reading left to right', () => {
+    const view = { yaw: Math.PI, pitch: 0.5 };
+    const lean = leanMatrix(view, viewMatrix(view, center, screen), center);
+    const turned = planeAxis(lean);
+    expect(turned.x).toBeCloseTo(-0.894, 3);
+    expect(turned.y).toBeCloseTo(-0.447, 3);
+    const readable = planeAxis(lean, true);
+    expect(readable.x).toBeCloseTo(0.894, 3);
+    expect(readable.y).toBeCloseTo(0.447, 3);
+  });
+
+  it('shows a sign edge on when it is seen end on', () => {
+    // Turned a quarter, less the iso angle, the x axis points straight at the viewer.
+    const yaw = Math.PI / 2 - Math.atan2(1, 1);
+    const view = { yaw, pitch: 0.5 };
+    const axis = planeAxis(leanMatrix(view, viewMatrix(view, center, screen), center));
+    expect(Math.abs(axis.x)).toBeLessThan(1e-9);
+  });
+});
+
+describe('groundFlatten', () => {
+  it('leaves circles on the ground alone in the usual view', () => {
+    expect(groundFlatten(DEFAULT_VIEW)).toBeCloseTo(1);
+  });
+
+  it('rounds them out toward straight down, and flattens them toward side on', () => {
+    expect(groundFlatten({ yaw: 0, pitch: MAX_PITCH })).toBeGreaterThan(1);
+    expect(groundFlatten({ yaw: 0, pitch: MIN_PITCH })).toBeLessThan(1);
+  });
+});
+
+describe('multiplyMatrix', () => {
+  it('applies the second transform, then the first', () => {
+    const m = { a: 2, b: 0, c: 0, d: 3, e: 1, f: 1 };
+    const n = { a: 0, b: 1, c: -1, d: 0, e: 5, f: 0 };
+    const p = { x: 4, y: -2 };
+    const q = applyMatrix(multiplyMatrix(m, n), p);
+    const r = applyMatrix(m, applyMatrix(n, p));
+    expect(q.x).toBeCloseTo(r.x);
+    expect(q.y).toBeCloseTo(r.y);
   });
 });
 

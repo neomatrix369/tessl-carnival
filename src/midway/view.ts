@@ -7,14 +7,15 @@
  * Booths, props and people stand up off the ground rather than lie on it:
  * each one is drawn upright where its spot on the turned ground lands (see
  * standMatrix), so its signs read the right way up from every side, and it
- * gets shorter as the view tilts toward straight down.
+ * gets shorter as the view tilts toward straight down. Its footprint still
+ * turns with the ground (see leanMatrix), so its walls turn round with it.
  *
  * `pitch` is how tall the ground looks against its width: 0.5 is the usual
  * isometric view, 1 looks straight down and MIN_PITCH is nearly side-on.
  */
 
 import type { Box } from './render';
-import type { Point } from './world';
+import { toScreen, type Point } from './world';
 
 export interface View {
   /** Radians the plane is turned, clockwise on screen. */
@@ -127,6 +128,49 @@ export function standMatrix(view: View, ground: Matrix, foot: Point): Matrix {
   return { a: 1, b: 0, c: 0, d: scale, e: at.x - foot.x, f: at.y - scale * foot.y };
 }
 
+/**
+ * The transform, for something standing at `foot` and drawn through
+ * standMatrix, from a spot on the unturned ground (in world pixels) to where
+ * that spot lands in the drawing's own pixels. It lets a booth or a tent lay
+ * its footprint on the turned and tilted ground, so its walls turn with it,
+ * while heights stay upright. In the usual view it changes nothing.
+ */
+export function leanMatrix(view: View, ground: Matrix, foot: Point): Matrix {
+  return multiplyMatrix(invertMatrix(standMatrix(view, ground, foot)), ground);
+}
+
+/**
+ * Whether an upright face, whose outside points along (`x`, `y`) on the
+ * unturned plane of tiles, faces the viewer through `lean` from leanMatrix.
+ * A face seen edge on doesn't count.
+ */
+export function facesViewer(lean: Matrix, x: number, y: number): boolean {
+  const s = toScreen(x, y);
+  return lean.b * s.x + lean.d * s.y > 1e-9;
+}
+
+/**
+ * Which way a sign along the tiles' x axis runs, through `lean`, as a screen
+ * direction as long as the usual view's (0.894, 0.447). With `readable`, a
+ * sign seen from behind runs the other way too, as a two-sided sign reads.
+ */
+export function planeAxis(lean: Matrix, readable = false): Point {
+  const s = toScreen(1, 0);
+  const length = Math.hypot(s.x, s.y);
+  const x = (lean.a * s.x + lean.c * s.y) / length;
+  const y = (lean.b * s.x + lean.d * s.y) / length;
+  return readable && x < 0 ? { x: -x, y: -y } : { x, y };
+}
+
+/**
+ * How much taller a circle lying on the ground looks, in a standing drawing's
+ * own pixels, than in the usual view: the ground flattens less as the view
+ * tilts toward straight down, while the drawing is shortened by standScale.
+ */
+export function groundFlatten(view: View): number {
+  return view.pitch / DEFAULT_VIEW.pitch / standScale(view.pitch);
+}
+
 /** The box a box ends up in through a matrix that only moves and scales, such as standMatrix's. */
 export function boxThrough(m: Matrix, box: Box): Box {
   const a = applyMatrix(m, { x: box.left, y: box.top });
@@ -161,6 +205,18 @@ export function facingOnScreen(
 
 export function applyMatrix(m: Matrix, p: Point): Point {
   return { x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f };
+}
+
+/** `m` after `n`: the transform that applies `n`, then `m`. */
+export function multiplyMatrix(m: Matrix, n: Matrix): Matrix {
+  return {
+    a: m.a * n.a + m.c * n.b,
+    b: m.b * n.a + m.d * n.b,
+    c: m.a * n.c + m.c * n.d,
+    d: m.b * n.c + m.d * n.d,
+    e: m.a * n.e + m.c * n.f + m.e,
+    f: m.b * n.e + m.d * n.f + m.f,
+  };
 }
 
 export function invertMatrix(m: Matrix): Matrix {
