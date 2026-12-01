@@ -2,6 +2,15 @@ import { canvasFont, theme } from '../carnival';
 import bannerUrl from './aidevcon-banner.png';
 import { floodlightAim, groundLightStops } from './floodlights';
 import { floodlightColors, floodlightLightAt, palette, weatherColors } from './palette';
+import {
+  applyMatrix,
+  facesViewer,
+  groundFlatten,
+  leanMatrix,
+  planeAxis,
+  type Matrix,
+  type View,
+} from './view';
 import type { Particle, WeatherLook } from './weather';
 import {
   CART_KINDS,
@@ -17,15 +26,89 @@ import {
 /**
  * Flat, isometric vector drawing for the midway, in world pixels. The caller
  * sets up the canvas transform for the camera and zoom.
+ *
+ * Something standing on a turned or tilted midway is drawn inside `standing`,
+ * which lays its footprint on the turned ground: its walls, rims and signs
+ * turn with the ground and stay upright, and only the faces that look toward
+ * the viewer are drawn. Outside `standing`, drawing is in the usual view.
  */
 
 type Ctx = CanvasRenderingContext2D;
 type Pt = readonly [number, number];
 
+const UNTURNED: Matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+/** The ground under what's being drawn, from leanMatrix. */
+let lean = UNTURNED;
+/** Radians the ground under it is turned, clockwise on screen. */
+let yaw = 0;
+/** How much rounder a circle on the ground looks than in the usual view, from groundFlatten. */
+let flat = 1;
+/** A drawing mirrored about (x, y) along either axis, for things the same on both sides (see mirrored). */
+let mirror = { x: 0, y: 0, flipX: false, flipY: false };
+
+/**
+ * Runs `paint` (or a bounds check) for something standing at `foot` (in world
+ * pixels) on the ground `ground` from viewMatrix, seen from `view`. The canvas
+ * should already be set to standMatrix's transform for the same foot.
+ */
+export function standing<T>(view: View, ground: Matrix, foot: Point, paint: () => T): T {
+  const saved = { lean, yaw, flat };
+  lean = leanMatrix(view, ground, foot);
+  yaw = view.yaw;
+  flat = groundFlatten(view);
+  try {
+    return paint();
+  } finally {
+    ({ lean, yaw, flat } = saved);
+  }
+}
+
+/**
+ * Draws something that looks the same from either side, mirrored about the
+ * tile position (x, y) so the sides it draws as its front are the ones that
+ * face the viewer. Anything only on one side belongs outside, or behind a
+ * check of `flipX` and `flipY`.
+ */
+function mirrored(x: number, y: number, paint: (flipX: boolean, flipY: boolean) => void) {
+  const flipX = !faces(1, 0);
+  const flipY = !faces(0, 1);
+  const saved = mirror;
+  mirror = { x, y, flipX, flipY };
+  try {
+    paint(flipX, flipY);
+  } finally {
+    mirror = saved;
+  }
+}
+
 /** A tile position, `z` pixels above the ground, in world pixels. */
 function at(x: number, y: number, z = 0): Pt {
-  const s = toScreen(x, y);
-  return [s.x, s.y - z];
+  const s = toScreen(mirror.flipX ? 2 * mirror.x - x : x, mirror.flipY ? 2 * mirror.y - y : y);
+  const p = applyMatrix(lean, s);
+  return [p.x, p.y - z];
+}
+
+/** Whether an upright face whose outside points along tile direction (x, y) faces the viewer. */
+function faces(x: number, y: number): boolean {
+  return facesViewer(lean, mirror.flipX ? -x : x, mirror.flipY ? -y : y);
+}
+
+/**
+ * A round shadow or patch lying on the ground at `c`, offset by (dx, dy)
+ * isometric pixels, with the usual view's radii. It turns and flattens with the ground.
+ */
+function groundOval(
+  ctx: Ctx,
+  c: Pt,
+  dx: number,
+  dy: number,
+  rx: number,
+  ry: number,
+  color: string,
+) {
+  const x = c[0] + lean.a * dx + lean.c * dy;
+  const y = c[1] + lean.b * dx + lean.d * dy;
+  oval(ctx, x, y, rx, ry * flat, color);
 }
 
 /** Screen size of a one-tile radius circle lying on the ground. */
@@ -75,16 +158,17 @@ function box(
   right: string,
 ) {
   if (h > 0) {
-    poly(
-      ctx,
-      [at(x, y + d, z), at(x + w, y + d, z), at(x + w, y + d, z + h), at(x, y + d, z + h)],
-      left,
-    );
-    poly(
-      ctx,
-      [at(x + w, y + d, z), at(x + w, y, z), at(x + w, y, z + h), at(x + w, y + d, z + h)],
-      right,
-    );
+    // Only the sides that face the viewer: two of them, or one seen square on.
+    const sides: [boolean, number, number, number, number, string][] = [
+      [faces(0, 1), x, y + d, x + w, y + d, left],
+      [faces(1, 0), x + w, y + d, x + w, y, right],
+      [faces(0, -1), x + w, y, x, y, right],
+      [faces(-1, 0), x, y, x, y + d, left],
+    ];
+    for (const [shown, ax, ay, bx, by, color] of sides) {
+      if (shown)
+        poly(ctx, [at(ax, ay, z), at(bx, by, z), at(bx, by, z + h), at(ax, ay, z + h)], color);
+    }
   }
   poly(
     ctx,
@@ -180,12 +264,15 @@ function flag(ctx: Ctx, x: number, y: number, t: number, color: string, size = 1
 }
 
 /**
- * Draws on a vertical plane facing down-left (parallel to the x axis), so
- * signs and wheels sit in the scene. Local x runs along the plane, local y down.
+ * Draws on a vertical plane along the x axis, facing down-left in the usual
+ * view, so signs sit in the scene and turn with the ground. Seen from behind
+ * it reads the right way round, as a sign painted on both sides does. Local
+ * x runs along the plane, local y down.
  */
 function onPlane(ctx: Ctx, origin: Pt, paint: () => void) {
+  const axis = planeAxis(lean, true);
   ctx.save();
-  ctx.transform(0.894, 0.447, 0, 1, origin[0], origin[1]);
+  ctx.transform(axis.x, axis.y, 0, 1, origin[0], origin[1]);
   paint();
   ctx.restore();
 }
@@ -282,8 +369,8 @@ export interface GroundLayer {
 }
 
 /**
- * Draws the parts of the ground that never change (the grass, paths, trees
- * and the hedge's back two sides) once, onto an off-screen canvas covering
+ * Draws the parts of the ground that never change and lie flat on it (the
+ * grass and paths) once, onto an off-screen canvas covering
  * groundBounds(map). It uses `scale` device pixels per world pixel, or less
  * when that would make the canvas too big, so its size stays bounded however
  * long the midway grows.
@@ -317,19 +404,38 @@ export function drawGroundLayer(map: MidwayMap, wanted: number): GroundLayer {
     }
   }
   ctx.stroke();
-
-  // Trees out in the field behind the midway.
-  for (let i = 0; i < map.width; i += 2) tree(ctx, i + 0.5 + hash(i, 1) * 0.6, -1.4 - hash(i, 2));
-  for (let i = 2; i < map.height; i += 2) tree(ctx, -1.4 - hash(1, i), i + 0.5 + hash(2, i) * 0.6);
-
-  hedge(ctx, { x: 0, y: 0, w: map.width, h: 1 });
-  hedge(ctx, { x: 0, y: 0, w: 1, h: map.height });
   return { canvas, scale };
 }
 
-function tree(ctx: Ctx, x: number, y: number) {
-  const [px, py] = at(x, y);
-  oval(ctx, px + 4, py + 1, 12, 5, palette.shadow);
+// ── Trees and the hedge, which stand up off the ground ────────────────────
+
+/**
+ * Something just outside the midway or on its edge, such as a tree or a piece
+ * of hedge. `out` is the tile direction from the midway out to its side.
+ */
+export interface Outside {
+  out: Point;
+}
+
+/** Where the trees stand out in the field behind the midway, in tiles. */
+export function fieldTrees(map: MidwayMap): (Point & Outside)[] {
+  const trees: (Point & Outside)[] = [];
+  for (let i = 0; i < map.width; i += 2)
+    trees.push({ x: i + 0.5 + hash(i, 1) * 0.6, y: -1.4 - hash(i, 2), out: { x: 0, y: -1 } });
+  for (let i = 2; i < map.height; i += 2)
+    trees.push({ x: -1.4 - hash(1, i), y: i + 0.5 + hash(2, i) * 0.6, out: { x: -1, y: 0 } });
+  return trees;
+}
+
+/** The box a tree at a tile position is drawn in. */
+export function treeBounds(spot: Point): Box {
+  const [x, y] = at(spot.x, spot.y);
+  return { left: x - 12, right: x + 16, top: y - 36, bottom: y + 6 * flat };
+}
+
+export function drawTree(ctx: Ctx, spot: Point) {
+  const [px, py] = at(spot.x, spot.y);
+  groundOval(ctx, [px, py], 4, 1, 12, 5, palette.shadow);
   poly(
     ctx,
     [
@@ -345,27 +451,63 @@ function tree(ctx: Ctx, x: number, y: number) {
   oval(ctx, px - 4, py - 25, 4, 4, palette.hedgeLight);
 }
 
-function hedge(ctx: Ctx, area: Rect) {
+const HEDGE_HEIGHT = 9;
+const HEDGE_INSET = 0.15;
+
+/**
+ * The hedge round the midway, a tile at a time, so each piece takes its
+ * place among everything else from whichever side it's seen. The gap in the
+ * front is the gate's.
+ */
+export function hedgePieces(map: MidwayMap): (Rect & Outside)[] {
+  const h = map.height - 1;
+  const runs: (Rect & Outside)[] = [
+    { x: 0, y: 0, w: map.width, h: 1, out: { x: 0, y: -1 } },
+    { x: 0, y: 1, w: 1, h: map.height - 1, out: { x: -1, y: 0 } },
+    { x: map.width - 1, y: 1, w: 1, h: map.height - 1, out: { x: 1, y: 0 } },
+    { x: 1, y: h, w: map.avenueX - 1, h: 1, out: { x: 0, y: 1 } },
+    { x: map.avenueX + 2, y: h, w: map.width - map.avenueX - 3, h: 1, out: { x: 0, y: 1 } },
+  ];
+  const pieces: (Rect & Outside)[] = [];
+  for (const run of runs) {
+    const along = run.w >= run.h;
+    const length = along ? run.w : run.h;
+    for (let i = 0; i < length; i++) {
+      const start = i === 0 ? HEDGE_INSET : 0;
+      const size = 1 - start - (i === length - 1 ? HEDGE_INSET : 0);
+      const across = 1 - 2 * HEDGE_INSET;
+      pieces.push(
+        along
+          ? { x: run.x + i + start, y: run.y + HEDGE_INSET, w: size, h: across, out: run.out }
+          : { x: run.x + HEDGE_INSET, y: run.y + i + start, w: across, h: size, out: run.out },
+      );
+    }
+  }
+  return pieces;
+}
+
+/** The spot on the ground under the middle of a piece of hedge. */
+export function hedgeFoot(piece: Rect): Point {
+  return toScreen(piece.x + piece.w / 2, piece.y + piece.h / 2);
+}
+
+export function hedgeBounds(piece: Rect): Box {
+  return footprintBounds(piece.x, piece.y, piece.w, piece.h, HEDGE_HEIGHT, 1);
+}
+
+export function drawHedge(ctx: Ctx, piece: Rect) {
   box(
     ctx,
-    area.x + 0.15,
-    area.y + 0.15,
-    area.w - 0.3,
-    area.h - 0.3,
+    piece.x,
+    piece.y,
+    piece.w,
+    piece.h,
     0,
-    9,
+    HEDGE_HEIGHT,
     palette.hedgeLight,
     palette.hedge,
     palette.hedgeDark,
   );
-}
-
-/** The hedge's front two sides, which can stand in front of anything. */
-export function drawFrontHedge(ctx: Ctx, map: MidwayMap) {
-  const h = map.height - 1;
-  hedge(ctx, { x: map.width - 1, y: 1, w: 1, h: map.height - 1 });
-  hedge(ctx, { x: 1, y: h, w: map.avenueX - 1, h: 1 });
-  hedge(ctx, { x: map.avenueX + 2, y: h, w: map.width - map.avenueX - 3, h: 1 });
 }
 
 // ── Round things: tents, the big top, the carousel ────────────────────────
@@ -397,25 +539,35 @@ const BLUE: Stripes = {
 };
 const TENT_COLORS = [GOLD, BLUE, BLUE, RED] as const;
 
+/**
+ * A point on a circle round `c` lying `z` pixels up. `angle` is on screen:
+ * 0 is screen-right and PI / 2 the front, nearest the viewer. Something fixed
+ * to the ground adds `yaw`, so it turns with it.
+ */
 function rimPoint(c: Pt, r: number, angle: number, z: number): Pt {
-  return [c[0] + Math.cos(angle) * r * ISO_RX, c[1] + Math.sin(angle) * r * ISO_RY - z];
+  return [c[0] + Math.cos(angle) * r * ISO_RX, c[1] + Math.sin(angle) * r * ISO_RY * flat - z];
 }
 
-/** The front half of a striped cylinder. */
+/** The front half of a striped cylinder, its stripes turning with the ground. */
 function cylinder(ctx: Ctx, c: Pt, r: number, z: number, h: number, colors: Stripes, count = 16) {
+  const step = (Math.PI * 2) / count;
   for (let k = 0; k < count; k++) {
-    const a0 = Math.max(0, (k / count) * Math.PI * 2);
-    const a1 = Math.min(Math.PI, ((k + 1) / count) * Math.PI * 2);
-    if (a1 <= a0) continue;
-    const points: Pt[] = [];
-    for (let i = 0; i <= 4; i++) points.push(rimPoint(c, r, lerp(a0, a1, i / 4), z));
-    for (let i = 4; i >= 0; i--) points.push(rimPoint(c, r, lerp(a0, a1, i / 4), z + h));
-    const shade = (a0 + a1) / 2 < Math.PI * 0.35;
-    poly(
-      ctx,
-      points,
-      k % 2 === 0 ? (shade ? colors.aShade : colors.a) : shade ? colors.bShade : colors.b,
-    );
+    const start = (((yaw + k * step) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    // A stripe can run past a full turn, so its end is at the start of the front.
+    for (const from of [start, start - Math.PI * 2]) {
+      const a0 = Math.max(0, from);
+      const a1 = Math.min(Math.PI, from + step);
+      if (a1 <= a0) continue;
+      const points: Pt[] = [];
+      for (let i = 0; i <= 4; i++) points.push(rimPoint(c, r, lerp(a0, a1, i / 4), z));
+      for (let i = 4; i >= 0; i--) points.push(rimPoint(c, r, lerp(a0, a1, i / 4), z + h));
+      const shade = (a0 + a1) / 2 < Math.PI * 0.35;
+      poly(
+        ctx,
+        points,
+        k % 2 === 0 ? (shade ? colors.aShade : colors.a) : shade ? colors.bShade : colors.b,
+      );
+    }
   }
 }
 
@@ -432,8 +584,8 @@ function dome(
 ) {
   const apex: Pt = [c[0], c[1] - z - h];
   const wedges = Array.from({ length: count }, (_, k) => {
-    const a0 = turn + (k / count) * Math.PI * 2;
-    const a1 = turn + ((k + 1) / count) * Math.PI * 2;
+    const a0 = yaw + turn + (k / count) * Math.PI * 2;
+    const a1 = yaw + turn + ((k + 1) / count) * Math.PI * 2;
     return { k, a0, a1, mid: (a0 + a1) / 2 };
   }).sort((p, q) => Math.sin(p.mid) - Math.sin(q.mid));
   for (const { k, a0, a1, mid } of wedges) {
@@ -509,20 +661,23 @@ function roundTent(
   flagColor: string = palette.gold,
 ) {
   const c = at(cx, cy);
-  oval(ctx, c[0] + 8, c[1] + 4, r * ISO_RX * 1.15, r * ISO_RY * 1.15, palette.shadow);
+  groundOval(ctx, c, 8, 4, r * ISO_RX * 1.15, r * ISO_RY * 1.15, palette.shadow);
   cylinder(ctx, c, r, 0, wall, colors);
-  // The door, with its curtains tied back.
-  const door: Pt[] = [];
-  for (let i = 0; i <= 6; i++)
-    door.push(rimPoint(c, r, lerp(Math.PI / 2 - 0.24, Math.PI / 2 + 0.24, i / 6), 0));
-  const top = rimPoint(c, r, Math.PI / 2, wall * 0.85);
-  poly(
-    ctx,
-    [...door, [door[6][0], top[1] + 6], [top[0], top[1]], [door[0][0], top[1] + 6]],
-    palette.opening,
-  );
-  stroke(ctx, [door[0], [door[0][0] + 2, top[1] + 8], [top[0], top[1]]], palette.gold, 2);
-  stroke(ctx, [door[6], [door[6][0] - 2, top[1] + 8], [top[0], top[1]]], palette.gold, 2);
+  // The door, with its curtains tied back, when it's on the side we can see.
+  const front = Math.PI / 2 + yaw;
+  if (Math.sin(front) > 0.3) {
+    const door: Pt[] = [];
+    for (let i = 0; i <= 6; i++)
+      door.push(rimPoint(c, r, lerp(front - 0.24, front + 0.24, i / 6), 0));
+    const top = rimPoint(c, r, front, wall * 0.85);
+    poly(
+      ctx,
+      [...door, [door[6][0], top[1] + 6], [top[0], top[1]], [door[0][0], top[1] + 6]],
+      palette.opening,
+    );
+    stroke(ctx, [door[0], [door[0][0] + 2, top[1] + 8], [top[0], top[1]]], palette.gold, 2);
+    stroke(ctx, [door[6], [door[6][0] - 2, top[1] + 8], [top[0], top[1]]], palette.gold, 2);
+  }
 
   scallopRing(ctx, c, r * 1.02, wall, 10, 3, [colors.a, colors.b]);
   dome(ctx, c, r * 1.12, wall, roof, colors);
@@ -553,14 +708,14 @@ function carousel(ctx: Ctx, prop: Prop, t: number) {
   const c = at(cx, cy);
   const turn = t * 0.5;
   const r = 1.75;
-  oval(ctx, c[0] + 8, c[1] + 4, r * ISO_RX * 1.1, r * ISO_RY * 1.1, palette.shadow);
+  groundOval(ctx, c, 8, 4, r * ISO_RX * 1.1, r * ISO_RY * 1.1, palette.shadow);
   cylinder(ctx, c, r, 0, 6, RED, 24);
-  oval(ctx, c[0], c[1] - 6, r * ISO_RX, r * ISO_RY, palette.pink);
-  oval(ctx, c[0], c[1] - 6, r * ISO_RX * 0.82, r * ISO_RY * 0.82, palette.pinkShade);
+  groundOval(ctx, [c[0], c[1] - 6], 0, 0, r * ISO_RX, r * ISO_RY, palette.pink);
+  groundOval(ctx, [c[0], c[1] - 6], 0, 0, r * ISO_RX * 0.82, r * ISO_RY * 0.82, palette.pinkShade);
 
   const roofZ = 46;
   const horses = Array.from({ length: 8 }, (_, i) => {
-    const angle = turn + (i / 8) * Math.PI * 2;
+    const angle = yaw + turn + (i / 8) * Math.PI * 2;
     return { i, angle, base: rimPoint(c, r * 0.72, angle, 6) };
   });
   const drawHorse = ({ i, angle, base }: (typeof horses)[number]) => {
@@ -570,7 +725,7 @@ function carousel(ctx: Ctx, prop: Prop, t: number) {
       ctx,
       [
         [x, y],
-        [x, y - (roofZ - 6) + (Math.sin(angle) * r * ISO_RY) / 4],
+        [x, y - (roofZ - 6) + (Math.sin(angle) * r * ISO_RY * flat) / 4],
       ],
       palette.gold,
       1.4,
@@ -651,8 +806,18 @@ function carousel(ctx: Ctx, prop: Prop, t: number) {
 
 // ── Square things ─────────────────────────────────────────────────────────
 
-/** A tent with a ridged roof running along the x axis. */
+/**
+ * A tent with a ridged roof running along the x axis, the same from either
+ * side but for its door, on the gable at the high-x end.
+ */
 function peakedTent(ctx: Ctx, prop: Prop, t: number) {
+  mirrored(prop.x + prop.w / 2, prop.y + prop.h / 2, (flipX) =>
+    peakedTentSides(ctx, prop, t, !flipX),
+  );
+}
+
+/** The peaked tent as seen from its door's corner, with the door when `door` is set. */
+function peakedTentSides(ctx: Ctx, prop: Prop, t: number, door: boolean) {
   const colors = prop.variant % 2 === 0 ? BLUE : RED;
   const x0 = prop.x + 0.2;
   const x1 = prop.x + prop.w - 0.2;
@@ -690,16 +855,18 @@ function peakedTent(ctx: Ctx, prop: Prop, t: number) {
   }
   stripedWall(ctx, { x: x0, y: y1 }, { x: x1, y: y1 }, 0, wall, 14, [colors.a, colors.b]);
   // The entrance, on the gable end.
-  const door = [
-    at(x1, ym + 0.35, 0),
-    at(x1, ym - 0.35, 0),
-    at(x1, ym - 0.2, wall * 0.8),
-    at(x1, ym, wall * 0.95),
-    at(x1, ym + 0.2, wall * 0.8),
-  ];
-  poly(ctx, door, palette.opening);
-  stroke(ctx, [door[0], door[4], door[3]], palette.gold, 1.6);
-  stroke(ctx, [door[1], door[2], door[3]], palette.gold, 1.6);
+  if (door) {
+    const opening = [
+      at(x1, ym + 0.35, 0),
+      at(x1, ym - 0.35, 0),
+      at(x1, ym - 0.2, wall * 0.8),
+      at(x1, ym, wall * 0.95),
+      at(x1, ym + 0.2, wall * 0.8),
+    ];
+    poly(ctx, opening, palette.opening);
+    stroke(ctx, [opening[0], opening[4], opening[3]], palette.gold, 1.6);
+    stroke(ctx, [opening[1], opening[2], opening[3]], palette.gold, 1.6);
+  }
 
   // The front of the roof.
   const roofStrips = 12;
@@ -746,7 +913,12 @@ function wheel(ctx: Ctx, x: number, y: number, r: number) {
   oval(ctx, x, y, r * 0.25, r * 0.25, palette.woodDark);
 }
 
+/** A circus wagon, the same on both sides. */
 function wagon(ctx: Ctx, prop: Prop) {
+  mirrored(prop.x + prop.w / 2, prop.y + prop.h / 2, () => wagonSides(ctx, prop));
+}
+
+function wagonSides(ctx: Ctx, prop: Prop) {
   const body =
     prop.variant % 2 === 0
       ? { top: palette.red, left: palette.red, right: palette.redShade }
@@ -949,9 +1121,29 @@ function cart(ctx: Ctx, prop: Prop, t: number) {
   const w = 0.64;
   const d = 0.45;
   const look = visitorLook(prop.x + prop.y);
-  // The vendor stands behind the cart.
+  // The vendor stands behind the cart, on its low-y side, so from that side
+  // they stand in front of it.
   const vendor = at(prop.x + 0.5, prop.y + 0.12);
-  person(ctx, vendor[0], vendor[1], { ...look, shirt: palette.cream, cap: palette.red });
+  const drawVendor = () =>
+    person(ctx, vendor[0], vendor[1], { ...look, shirt: palette.cream, cap: palette.red });
+  const vendorInFront = !faces(0, 1);
+  if (!vendorInFront) drawVendor();
+  mirrored(x + w / 2, y + d / 2, () => cartBody(ctx, t, kind, x, y, w, d));
+  if (vendorInFront) drawVendor();
+
+  // A little sign above it all.
+  const sign = at(prop.x + 0.5, prop.y + 0.5, kind === 2 ? 50 : 42);
+  onPlane(ctx, sign, () =>
+    signBoard(ctx, CART_KINDS[kind].toUpperCase(), 30, 9, {
+      board: palette.board,
+      edge: palette.woodDark,
+      text: palette.ink,
+    }),
+  );
+}
+
+/** A cart's body and what's on top, the same on both sides. */
+function cartBody(ctx: Ctx, t: number, kind: number, x: number, y: number, w: number, d: number) {
   poly(ctx, rectPoints({ x: x + 0.15, y: y + 0.15, w, h: d }), palette.shadow);
 
   const body =
@@ -1051,16 +1243,6 @@ function cart(ctx: Ctx, prop: Prop, t: number) {
       1.5,
     );
   }
-
-  // A little sign above it all.
-  const sign = at(prop.x + 0.5, prop.y + 0.5, kind === 2 ? 50 : 42);
-  onPlane(ctx, sign, () =>
-    signBoard(ctx, CART_KINDS[kind].toUpperCase(), 30, 9, {
-      board: palette.board,
-      edge: palette.woodDark,
-      text: palette.ink,
-    }),
-  );
 }
 
 function ticketBooth(ctx: Ctx, prop: Prop) {
@@ -1068,6 +1250,15 @@ function ticketBooth(ctx: Ctx, prop: Prop) {
   const y = prop.y + 0.15;
   poly(ctx, rectPoints({ x: x + 0.2, y: y + 0.2, w: 0.7, h: 0.7 }), palette.shadow);
   box(ctx, x, y, 0.7, 0.7, 0, 26, palette.cream, palette.red, palette.redShade);
+  // The window and its awning are on the high-y side, hidden from behind.
+  if (faces(0, 1)) ticketWindow(ctx, x, y);
+  box(ctx, x - 0.05, y - 0.05, 0.8, 0.8, 26, 3, palette.blue, palette.blueShade, palette.blueShade);
+  onPlane(ctx, at(x + 0.35, y + 0.35, 38), () =>
+    signBoard(ctx, 'TICKETS', 28, 9, { board: palette.gold, edge: palette.red, text: palette.red }),
+  );
+}
+
+function ticketWindow(ctx: Ctx, x: number, y: number) {
   poly(
     ctx,
     [
@@ -1087,10 +1278,6 @@ function ticketBooth(ctx: Ctx, prop: Prop) {
       i % 2 ? palette.cream : palette.blue,
     );
   }
-  box(ctx, x - 0.05, y - 0.05, 0.8, 0.8, 26, 3, palette.blue, palette.blueShade, palette.blueShade);
-  onPlane(ctx, at(x + 0.35, y + 0.35, 38), () =>
-    signBoard(ctx, 'TICKETS', 28, 9, { board: palette.gold, edge: palette.red, text: palette.red }),
-  );
 }
 
 function bench(ctx: Ctx, prop: Prop) {
@@ -1104,7 +1291,7 @@ function bench(ctx: Ctx, prop: Prop) {
 
 function planter(ctx: Ctx, prop: Prop) {
   const c = at(prop.x + 0.5, prop.y + 0.5);
-  oval(ctx, c[0] + 3, c[1] + 1, 10, 4, palette.shadow);
+  groundOval(ctx, c, 3, 1, 10, 4, palette.shadow);
   box(
     ctx,
     prop.x + 0.28,
@@ -1124,7 +1311,7 @@ function planter(ctx: Ctx, prop: Prop) {
 
 function balloons(ctx: Ctx, prop: Prop, t: number) {
   const c = at(prop.x + 0.5, prop.y + 0.5);
-  oval(ctx, c[0] + 2, c[1] + 1, 5, 2, palette.shadow);
+  groundOval(ctx, c, 2, 1, 5, 2, palette.shadow);
   box(
     ctx,
     prop.x + 0.42,
@@ -1193,18 +1380,22 @@ function billboardFrame(prop: Prop) {
 /**
  * The screen box a billboard covers, sign and posts, for clicks and fading.
  * The sign sits on a slanted plane (see onPlane), so its corners are mapped
- * with the same 0.894 and 0.447 factors.
+ * along the same axis.
  */
 function billboardBounds(prop: Prop): Box {
   const { y, left, right, centre } = billboardFrame(prop);
   const halfWidth = BILLBOARD_SIGN.width / 2 + BILLBOARD_SIGN.frame;
   const halfHeight = BILLBOARD_SIGN.height / 2 + BILLBOARD_SIGN.frame;
+  const axis = planeAxis(lean, true);
   const feet = [at(left, y), at(right, y)];
   return {
-    left: Math.min(centre[0] - 0.894 * halfWidth, ...feet.map((p) => p[0])),
-    right: Math.max(centre[0] + 0.894 * halfWidth, ...feet.map((p) => p[0])),
-    top: centre[1] - 0.447 * halfWidth - halfHeight,
-    bottom: Math.max(centre[1] + 0.447 * halfWidth + halfHeight, ...feet.map((p) => p[1])),
+    left: Math.min(centre[0] - axis.x * halfWidth, ...feet.map((p) => p[0])),
+    right: Math.max(centre[0] + axis.x * halfWidth, ...feet.map((p) => p[0])),
+    top: centre[1] - Math.abs(axis.y) * halfWidth - halfHeight,
+    bottom: Math.max(
+      centre[1] + Math.abs(axis.y) * halfWidth + halfHeight,
+      ...feet.map((p) => p[1]),
+    ),
   };
 }
 
@@ -1269,7 +1460,7 @@ const POLE_HEIGHT = 44;
 
 function buntingPole(ctx: Ctx, prop: Prop) {
   const [x, y] = at(prop.x + 0.5, prop.y + 0.5);
-  oval(ctx, x + 2, y + 1, 4, 1.6, palette.shadow);
+  groundOval(ctx, [x, y], 2, 1, 4, 1.6, palette.shadow);
   poly(
     ctx,
     [
@@ -1332,13 +1523,17 @@ function ferrisWheel(ctx: Ctx, prop: Prop, t: number) {
   const turn = t * 0.2;
   const cars = 10;
   const hubAt = (offset: number) => at(cx, cy + offset, hubZ);
+  // The wheel turns in a plane along the x axis, which turns with the ground.
+  const axis = planeAxis(lean);
   const onWheel = (offset: number, angle: number, r = radius): Pt => {
     const [hx, hy] = hubAt(offset);
     return [
-      hx + Math.cos(angle) * r * 0.894,
-      hy + Math.cos(angle) * r * 0.447 - Math.sin(angle) * r,
+      hx + Math.cos(angle) * r * axis.x,
+      hy + Math.cos(angle) * r * axis.y - Math.sin(angle) * r,
     ];
   };
+  // The rim on the high-y side is the near one, unless we're round the back.
+  const near = faces(0, 1) ? spread : -spread;
   const ring = (offset: number, r: number, color: string, width: number) => {
     const points: Pt[] = [];
     for (let i = 0; i <= 48; i++) points.push(onWheel(offset, (i / 48) * Math.PI * 2, r));
@@ -1349,10 +1544,10 @@ function ferrisWheel(ctx: Ctx, prop: Prop, t: number) {
   };
 
   const base = at(cx, cy);
-  oval(ctx, base[0] + 10, base[1] + 4, 44, 14, palette.shadow);
-  legs(-spread - 0.15, palette.creamShade);
-  for (const side of [-spread, spread]) {
-    if (side > 0) {
+  groundOval(ctx, base, 10, 4, 44, 14, palette.shadow);
+  legs(-near - Math.sign(near) * 0.15, palette.creamShade);
+  for (const side of [-near, near]) {
+    if (side === near) {
       // The cars hang between the two rims.
       for (let i = 0; i < cars; i++) {
         const angle = turn + (i / cars) * Math.PI * 2;
@@ -1397,13 +1592,13 @@ function ferrisWheel(ctx: Ctx, prop: Prop, t: number) {
       stroke(ctx, [hubAt(side), onWheel(side, angle)], palette.cream, 1.4);
     }
     ring(side, radius * 0.6, palette.gold, 4);
-    ring(side, radius, side > 0 ? palette.blue : palette.blueShade, 4.5);
+    ring(side, radius, side === near ? palette.blue : palette.blueShade, 4.5);
   }
-  stroke(ctx, [hubAt(-spread), hubAt(spread)], palette.woodDark, 4);
-  const hub = hubAt(spread);
+  stroke(ctx, [hubAt(-near), hubAt(near)], palette.woodDark, 4);
+  const hub = hubAt(near);
   oval(ctx, hub[0], hub[1], 7, 7, palette.wood);
   oval(ctx, hub[0], hub[1], 3.5, 3.5, palette.woodDark);
-  legs(spread + 0.15, palette.cream);
+  legs(near + Math.sign(near) * 0.15, palette.cream);
   box(ctx, cx - 0.6, cy - 0.5, 1.2, 1, 0, 4, palette.creamShade, palette.cream, palette.creamShade);
 }
 
@@ -1467,14 +1662,73 @@ function booth(ctx: Ctx, slot: BoothSlot, name: string, t: number, glow: boolean
   const wall = BOOTH_WALL;
 
   poly(ctx, rectPoints({ x: x0 + 0.35, y: y0 + 0.35, w: s, h: s }), palette.shadow);
+  // Striped awnings over each window. One round the back is drawn before the
+  // walls, so it only shows where it reaches out past them.
+  const reach = open ? 0.42 : 0.12;
+  const strips = 8;
+  const awningX = () => {
+    for (let i = 0; i < strips; i++) {
+      const ya = lerp(y1 + 0.06, y0 - 0.06, i / strips);
+      const yb = lerp(y1 + 0.06, y0 - 0.06, (i + 1) / strips);
+      poly(
+        ctx,
+        [
+          at(x1 + 0.06, ya, wall),
+          at(x1 + 0.06, yb, wall),
+          at(x1 + 0.06 + reach, yb, wall - 8),
+          at(x1 + 0.06 + reach, ya, wall - 8),
+        ],
+        scheme.awningShade[i % 2],
+      );
+    }
+    scallops(
+      ctx,
+      { x: x1 + 0.06 + reach, y: y1 + 0.06 },
+      { x: x1 + 0.06 + reach, y: y0 - 0.06 },
+      wall - 8,
+      strips,
+      2.5,
+      scheme.awningShade,
+    );
+  };
+  const awningY = () => {
+    for (let i = 0; i < strips; i++) {
+      const xa = lerp(x0 - 0.06, x1 + 0.06, i / strips);
+      const xb = lerp(x0 - 0.06, x1 + 0.06, (i + 1) / strips);
+      poly(
+        ctx,
+        [
+          at(xa, y1 + 0.06, wall),
+          at(xb, y1 + 0.06, wall),
+          at(xb, y1 + 0.06 + reach, wall - 8),
+          at(xa, y1 + 0.06 + reach, wall - 8),
+        ],
+        scheme.awning[i % 2],
+      );
+    }
+    scallops(
+      ctx,
+      { x: x0 - 0.06, y: y1 + 0.06 + reach },
+      { x: x1 + 0.06, y: y1 + 0.06 + reach },
+      wall - 8,
+      strips,
+      2.5,
+      scheme.awning,
+    );
+  };
+  const frontX = faces(1, 0);
+  const frontY = faces(0, 1);
+  if (!frontX) awningX();
+  if (!frontY) awningY();
   box(ctx, x0, y0, s, s, 0, wall, scheme.wall, scheme.wall, scheme.wallShade);
 
-  // A window and counter on both faces we can see.
+  // A window and counter on its two front faces, when we can see them.
   const windows = [
     { a: { x: x0 + 0.15, y: y1 }, b: { x: x1 - 0.15, y: y1 }, out: { x: 0, y: 1 } },
     { a: { x: x1, y: y1 - 0.15 }, b: { x: x1, y: y0 + 0.15 }, out: { x: 1, y: 0 } },
   ];
   windows.forEach(({ a, b, out }, side) => {
+    if (!faces(out.x, out.y)) return;
     poly(
       ctx,
       [at(a.x, a.y, 9), at(b.x, b.y, 9), at(b.x, b.y, wall - 7), at(a.x, a.y, wall - 7)],
@@ -1528,55 +1782,8 @@ function booth(ctx: Ctx, slot: BoothSlot, name: string, t: number, glow: boolean
     scheme.wallShade,
   );
 
-  // Striped awnings over each window.
-  const reach = open ? 0.42 : 0.12;
-  const strips = 8;
-  for (let i = 0; i < strips; i++) {
-    const ya = lerp(y1 + 0.06, y0 - 0.06, i / strips);
-    const yb = lerp(y1 + 0.06, y0 - 0.06, (i + 1) / strips);
-    poly(
-      ctx,
-      [
-        at(x1 + 0.06, ya, wall),
-        at(x1 + 0.06, yb, wall),
-        at(x1 + 0.06 + reach, yb, wall - 8),
-        at(x1 + 0.06 + reach, ya, wall - 8),
-      ],
-      scheme.awningShade[i % 2],
-    );
-  }
-  scallops(
-    ctx,
-    { x: x1 + 0.06 + reach, y: y1 + 0.06 },
-    { x: x1 + 0.06 + reach, y: y0 - 0.06 },
-    wall - 8,
-    strips,
-    2.5,
-    scheme.awningShade,
-  );
-  for (let i = 0; i < strips; i++) {
-    const xa = lerp(x0 - 0.06, x1 + 0.06, i / strips);
-    const xb = lerp(x0 - 0.06, x1 + 0.06, (i + 1) / strips);
-    poly(
-      ctx,
-      [
-        at(xa, y1 + 0.06, wall),
-        at(xb, y1 + 0.06, wall),
-        at(xb, y1 + 0.06 + reach, wall - 8),
-        at(xa, y1 + 0.06 + reach, wall - 8),
-      ],
-      scheme.awning[i % 2],
-    );
-  }
-  scallops(
-    ctx,
-    { x: x0 - 0.06, y: y1 + 0.06 + reach },
-    { x: x1 + 0.06, y: y1 + 0.06 + reach },
-    wall - 8,
-    strips,
-    2.5,
-    scheme.awning,
-  );
+  if (frontX) awningX();
+  if (frontY) awningY();
 
   // The sign on the roof, with the game's name on it.
   const signAt = at(x0 + s / 2, y0 + s / 2, BOOTH_SIGN_HEIGHT - 6);
@@ -1620,10 +1827,25 @@ export interface Box {
   bottom: number;
 }
 
+/**
+ * The box a footprint of tiles, and everything up to `height` above it, is
+ * drawn in, `pad` wider all round. It turns with the ground inside `standing`.
+ */
+function footprintBounds(x: number, y: number, w: number, h: number, height: number, pad = 0): Box {
+  const corners = [at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h)];
+  const xs = corners.map((p) => p[0]);
+  const ys = corners.map((p) => p[1]);
+  return {
+    left: Math.min(...xs) - pad,
+    right: Math.max(...xs) + pad,
+    top: Math.min(...ys) - height - pad,
+    bottom: Math.max(...ys) + pad,
+  };
+}
+
 /** The screen box a booth and its sign are drawn in. */
 export function boothBounds(slot: BoothSlot): Box {
-  const c = toScreen(slot.x + 1, slot.y + 1);
-  return { left: c.x - 32, right: c.x + 32, top: c.y - BOOTH_SIGN_HEIGHT - 30, bottom: c.y + 18 };
+  return footprintBounds(slot.x, slot.y, 2, 2, BOOTH_SIGN_HEIGHT + 14, 2);
 }
 
 const PROP_HEIGHTS: Record<Prop['kind'], number> = {
@@ -1645,15 +1867,7 @@ const PROP_HEIGHTS: Record<Prop['kind'], number> = {
 /** Roughly the screen box a prop is drawn in. */
 export function propBounds(prop: Prop): Box {
   if (prop.kind === 'billboard') return billboardBounds(prop);
-  const c = toScreen(prop.x + prop.w / 2, prop.y + prop.h / 2);
-  const half = ((prop.w + prop.h) * 16) / 2;
-  const footprint = ((prop.w + prop.h) * 8) / 2;
-  return {
-    left: c.x - half,
-    right: c.x + half,
-    top: c.y - footprint - PROP_HEIGHTS[prop.kind],
-    bottom: c.y + footprint,
-  };
+  return footprintBounds(prop.x, prop.y, prop.w, prop.h, PROP_HEIGHTS[prop.kind]);
 }
 
 // ── People ────────────────────────────────────────────────────────────────
@@ -1713,10 +1927,9 @@ const ARCH_LEFT = -0.45;
 const ARCH_RIGHT = 2.2;
 
 export function archBounds(map: MidwayMap): Box {
-  const y = map.height - 1;
-  const left = toScreen(map.avenueX + ARCH_LEFT - 0.6, y + 0.3);
-  const right = toScreen(map.avenueX + ARCH_RIGHT + 0.8, y - 0.3);
-  return { left: left.x, right: right.x, top: right.y - ARCH_HEIGHT - 26, bottom: left.y };
+  const left = map.avenueX + ARCH_LEFT - 0.6;
+  const right = map.avenueX + ARCH_RIGHT + 0.8;
+  return footprintBounds(left, map.height - 1.3, right - left, 0.6, ARCH_HEIGHT + 26);
 }
 
 /** The spot on the ground under the middle of the gate. */
@@ -1894,13 +2107,13 @@ const FLOODLIGHT_HEIGHT = 84;
 /** A floodlight's bounds, for depth sorting and skipping it off screen. */
 export function floodlightBounds(spot: Point): Box {
   const [x, y] = at(spot.x, spot.y);
-  return { left: x - 12, right: x + 12, top: y - FLOODLIGHT_HEIGHT - 14, bottom: y + 3 };
+  return { left: x - 12, right: x + 12, top: y - FLOODLIGHT_HEIGHT - 14, bottom: y + 3 * flat };
 }
 
 /** A lattice mast with a bank of four lamps on top, lit by `brightness`. */
 export function drawFloodlight(ctx: Ctx, spot: Point, brightness: number) {
   const [x, y] = at(spot.x, spot.y);
-  oval(ctx, x + 3, y + 1, 6, 2.4, palette.shadow);
+  groundOval(ctx, [x, y], 3, 1, 6, 2.4, palette.shadow);
   const top = y - FLOODLIGHT_HEIGHT;
   poly(
     ctx,
