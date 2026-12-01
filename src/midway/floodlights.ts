@@ -84,6 +84,19 @@ export function floodlightAim(
   };
 }
 
+/**
+ * Which way a mast's lamp bank faces, as a tile direction one tile long: in
+ * toward where its lamps are aimed, so from the far side of the midway you
+ * see the lamps, and from behind the mast the back of the bank.
+ */
+export function floodlightFacing(spot: Point, map: Pick<MidwayMap, 'width' | 'height'>): Point {
+  const { point } = floodlightAim(spot, map);
+  const dx = point.x - spot.x;
+  const dy = point.y - spot.y;
+  const length = Math.hypot(dx, dy);
+  return { x: dx / length, y: dy / length };
+}
+
 /** How high a mast's lamps stand over the ground, in tiles. */
 export const LAMP_HEIGHT = 4;
 

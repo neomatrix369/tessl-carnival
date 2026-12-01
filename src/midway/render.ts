@@ -1,6 +1,6 @@
 import { canvasFont, theme } from '../carnival';
 import bannerUrl from './aidevcon-banner.png';
-import { floodlightAim, groundLightStops } from './floodlights';
+import { floodlightAim, floodlightFacing, groundLightStops } from './floodlights';
 import { floodlightColors, floodlightLightAt, palette, weatherColors } from './palette';
 import {
   applyMatrix,
@@ -8,12 +8,14 @@ import {
   groundFlatten,
   leanMatrix,
   planeAxis,
+  standMatrix,
   type Matrix,
   type View,
 } from './view';
 import type { Particle, WeatherLook } from './weather';
 import {
   CART_KINDS,
+  TILE_W,
   toScreen,
   type BoothSlot,
   type MidwayMap,
@@ -2103,6 +2105,17 @@ export function drawWeather(
 
 /** How high a floodlight's lamps sit. */
 const FLOODLIGHT_HEIGHT = 84;
+/** How far the lamp bank reaches either side of its mast, in tiles. */
+const BANK_HALF = 0.45;
+/** Where along the bank its four lamps sit, as a share of BANK_HALF. */
+const LAMPS = [-0.75, -0.25, 0.25, 0.75];
+/** How far one tile along the ground runs, in pixels, seen square on. */
+const TILE_SPAN = TILE_W / Math.SQRT2;
+
+/** The tile direction along a lamp bank that faces `facing`. */
+function bankAxis(facing: Point): Point {
+  return { x: -facing.y, y: facing.x };
+}
 
 /** A floodlight's bounds, for depth sorting and skipping it off screen. */
 export function floodlightBounds(spot: Point): Box {
@@ -2110,8 +2123,12 @@ export function floodlightBounds(spot: Point): Box {
   return { left: x - 12, right: x + 12, top: y - FLOODLIGHT_HEIGHT - 14, bottom: y + 3 * flat };
 }
 
-/** A lattice mast with a bank of four lamps on top, lit by `brightness`. */
-export function drawFloodlight(ctx: Ctx, spot: Point, brightness: number) {
+/**
+ * A lattice mast with a bank of four lamps on top, lit by `brightness`. The
+ * bank faces `facing` (see floodlightFacing) and turns with the ground: seen
+ * from in front it shows its lamps, and from behind its back.
+ */
+export function drawFloodlight(ctx: Ctx, spot: Point, facing: Point, brightness: number) {
   const [x, y] = at(spot.x, spot.y);
   groundOval(ctx, [x, y], 3, 1, 6, 2.4, palette.shadow);
   const top = y - FLOODLIGHT_HEIGHT;
@@ -2136,20 +2153,57 @@ export function drawFloodlight(ctx: Ctx, spot: Point, brightness: number) {
   ctx.stroke();
 
   // The lamp bank: a frame with four lamps. Their glare comes with the light.
+  const axis = bankAxis(facing);
+  const along = (share: number, z: number) =>
+    at(spot.x + axis.x * share * BANK_HALF, spot.y + axis.y * share * BANK_HALF, z);
+  const lit = faces(facing.x, facing.y);
   poly(
     ctx,
     [
-      [x - 10, top - 1],
-      [x + 10, top - 1],
-      [x + 10, top - 11],
-      [x - 10, top - 11],
+      along(-1, FLOODLIGHT_HEIGHT + 1),
+      along(1, FLOODLIGHT_HEIGHT + 1),
+      along(1, FLOODLIGHT_HEIGHT + 11),
+      along(-1, FLOODLIGHT_HEIGHT + 11),
     ],
-    floodlightColors.mast,
+    lit ? floodlightColors.mast : floodlightColors.mastShade,
   );
-  for (let i = 0; i < 4; i++) {
-    const lx = x - 7.5 + i * 5;
-    oval(ctx, lx, top - 6, 2, 3, brightness > 0 ? floodlightColors.lamp : floodlightColors.lampOff);
+  if (!lit) return;
+  // Each lamp is round, so it narrows as the bank turns side-on.
+  const [ax] = along(1, 0);
+  const [bx] = along(-1, 0);
+  const rx = Math.max(0.5, Math.min(2, (2 * Math.abs(ax - bx)) / (2 * BANK_HALF * TILE_SPAN)));
+  for (const share of LAMPS) {
+    const [lx, ly] = along(share, FLOODLIGHT_HEIGHT + 6);
+    oval(ctx, lx, ly, rx, 3, brightness > 0 ? floodlightColors.lamp : floodlightColors.lampOff);
   }
+}
+
+/**
+ * Where a mast's lamps are, in view pixels, for a midway seen from `view`
+ * through the ground's transform `ground` from viewMatrix: on top of the
+ * mast, which stands upright wherever its foot lands, and whether they face
+ * the viewer. `lamps` runs along the bank, which faces `facing`.
+ */
+export function floodlightLamps(
+  view: View,
+  ground: Matrix,
+  spot: Point,
+  facing: Point,
+): { center: Point; lamps: Point[]; facesViewer: boolean } {
+  const foot = toScreen(spot.x, spot.y);
+  const lean = leanMatrix(view, ground, foot);
+  const stand = standMatrix(view, ground, foot);
+  const axis = bankAxis(facing);
+  const point = (share: number): Point => {
+    const s = toScreen(spot.x + axis.x * share * BANK_HALF, spot.y + axis.y * share * BANK_HALF);
+    const p = applyMatrix(lean, s);
+    return applyMatrix(stand, { x: p.x, y: p.y - FLOODLIGHT_HEIGHT - 6 });
+  };
+  return {
+    center: point(0),
+    lamps: LAMPS.map(point),
+    facesViewer: facesViewer(lean, facing.x, facing.y),
+  };
 }
 
 /** A soft round glow, `stops` from the middle out, added onto what's there. */
@@ -2161,38 +2215,45 @@ function glow(ctx: Ctx, x: number, y: number, radius: number, stops: [number, st
 }
 
 /**
- * The floodlights' light, drawn over the time of day's wash, in world pixels.
- * Each mast's lamps throw a beam in toward the middle, faint in clear air
- * and plainer in `haze` (0 to 1: fog, rain or snow), that lays a pool of
- * light on the ground, bright under the beam and fading out past it as real
- * light does (see `groundLight`). Nothing else lights the midway, so there's
- * no edge but the beams', and the lamps themselves burn white with a glare.
+ * The floodlights' light, drawn over the time of day's wash, in view pixels:
+ * the caller sets the canvas to them. `ground` is the ground's transform from
+ * viewMatrix, for a midway seen from `view`. Each mast's lamps throw a beam
+ * in toward the middle, faint in clear air and plainer in `haze` (0 to 1:
+ * fog, rain or snow), that lays a pool of light on the ground, bright under
+ * the beam and fading out past it as real light does (see `groundLight`).
+ * Nothing else lights the midway, so there's no edge but the beams'. The
+ * lamps burn white with a glare where they face the viewer; from behind,
+ * only the bloom round the bank shows.
  */
 export function drawFloodlightGlow(
   ctx: Ctx,
   map: MidwayMap,
   spots: readonly Point[],
   brightness: number,
+  view: View,
+  ground: Matrix,
   haze = 0,
 ) {
   if (brightness <= 0) return;
   const lamps = spots.map((spot) => {
-    const [x, y] = at(spot.x, spot.y, FLOODLIGHT_HEIGHT + 6);
+    const bank = floodlightLamps(view, ground, spot, floodlightFacing(spot, map));
     const aim = floodlightAim(spot, map);
-    const [px, py] = at(aim.point.x, aim.point.y);
+    const pool = toScreen(aim.point.x, aim.point.y);
     const reach = Math.hypot(aim.point.x - spot.x, aim.point.y - spot.y);
     const stops = groundLightStops(reach, aim.radius);
-    return { x, y, px, py, rx: aim.radius * ISO_RX, ry: aim.radius * ISO_RY, stops };
+    return { bank, pool, rx: aim.radius * ISO_RX, ry: aim.radius * ISO_RY, stops };
   });
 
-  // The pools on the ground: round in the world, so squashed on screen. Each
-  // fades out the way the lamps' light does, so the beams alone set how far
-  // the light reaches and what shape it lands in, hedge or no hedge.
+  // The pools on the ground: round in the world, so squashed on screen, and
+  // turned and tilted with it. Each fades out the way the lamps' light does,
+  // so the beams alone set how far the light reaches and what shape it lands
+  // in, hedge or no hedge.
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  for (const { px, py, rx, ry, stops } of lamps) {
+  ctx.transform(ground.a, ground.b, ground.c, ground.d, ground.e, ground.f);
+  for (const { pool, rx, ry, stops } of lamps) {
     ctx.save();
-    ctx.translate(px, py);
+    ctx.translate(pool.x, pool.y);
     ctx.scale(1, ry / rx);
     ctx.globalAlpha = 0.3 * brightness;
     glow(
@@ -2208,37 +2269,46 @@ export function drawFloodlightGlow(
 
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  for (const { x, y, px, py, rx, ry } of lamps) {
+  for (const { bank, pool, rx, ry } of lamps) {
     // The beam: from the lamp bank out to the pool's edges, fading as it goes.
+    const { x, y } = bank.center;
+    const { x: px, y: py } = applyMatrix(ground, pool);
     const dx = px - x;
     const dy = py - y;
     const length = Math.hypot(dx, dy);
-    const nx = -dy / length;
-    const ny = dx / length;
-    const spread = Math.hypot(rx * nx, ry * ny) * 0.8;
-    const beam = ctx.createLinearGradient(x, y, px, py);
-    beam.addColorStop(0, floodlightColors.light);
-    beam.addColorStop(1, floodlightColors.fade);
-    ctx.globalAlpha = (0.1 + 0.3 * haze) * brightness;
-    poly(
-      ctx,
-      [
-        [x + nx * 9, y + ny * 9],
-        [px + nx * spread, py + ny * spread],
-        [px - nx * spread, py - ny * spread],
-        [x - nx * 9, y - ny * 9],
-      ],
-      beam,
-    );
+    if (length > 0) {
+      const nx = -dy / length;
+      const ny = dx / length;
+      // How far the pool, turned and tilted with the ground, reaches across the beam.
+      const spread =
+        Math.hypot(rx * (ground.a * nx + ground.b * ny), ry * (ground.c * nx + ground.d * ny)) *
+        0.8;
+      const beam = ctx.createLinearGradient(x, y, px, py);
+      beam.addColorStop(0, floodlightColors.light);
+      beam.addColorStop(1, floodlightColors.fade);
+      ctx.globalAlpha = (0.1 + 0.3 * haze) * brightness;
+      poly(
+        ctx,
+        [
+          [x + nx * 9, y + ny * 9],
+          [px + nx * spread, py + ny * spread],
+          [px - nx * spread, py - ny * spread],
+          [x - nx * 9, y - ny * 9],
+        ],
+        beam,
+      );
+    }
 
-    // The glare: a wide bloom, a flare across the bank, and a white-hot core
-    // on each lamp.
-    ctx.globalAlpha = (0.35 + 0.35 * haze) * brightness;
+    // The glare: a wide bloom, and where the lamps face the viewer, a flare
+    // across the bank and a white-hot core on each lamp.
+    const facing = bank.facesViewer;
+    ctx.globalAlpha = (0.35 + 0.35 * haze) * brightness * (facing ? 1 : 0.5);
     glow(ctx, x, y, 44, [
       [0, floodlightColors.light],
       [0.25, floodlightColors.lightSoft],
       [1, floodlightColors.fade],
     ]);
+    if (!facing) continue;
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(1, 0.08);
@@ -2249,8 +2319,8 @@ export function drawFloodlightGlow(
     ]);
     ctx.restore();
     ctx.globalAlpha = brightness;
-    for (let i = 0; i < 4; i++) {
-      glow(ctx, x - 7.5 + i * 5, y, 5, [
+    for (const lamp of bank.lamps) {
+      glow(ctx, lamp.x, lamp.y, 5, [
         [0, floodlightColors.glare],
         [0.5, floodlightColors.glare],
         [1, floodlightColors.glareFade],

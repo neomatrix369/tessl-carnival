@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   floodlightAim,
   floodlightDetails,
+  floodlightFacing,
   floodlights,
   floodlightsAt,
   floodlightSpots,
@@ -123,5 +124,19 @@ describe('groundLight', () => {
     expect(stops.map(([at]) => at)).toEqual([0, 0.25, 0.5, 0.75, 1]);
     expect(stops[0][1]).toBe(1);
     expect(stops[4][1]).toBe(0);
+  });
+});
+
+describe('floodlightFacing', () => {
+  const map = { width: 12, height: 20 };
+
+  it('turns each mast toward where its lamps are aimed, one tile long', () => {
+    for (const spot of floodlightSpots(map)) {
+      const facing = floodlightFacing(spot, map);
+      const aim = floodlightAim(spot, map).point;
+      expect(Math.hypot(facing.x, facing.y)).toBeCloseTo(1);
+      expect(facing.x * (aim.x - spot.x) + facing.y * (aim.y - spot.y)).toBeGreaterThan(0);
+      expect(facing.x * (aim.y - spot.y) - facing.y * (aim.x - spot.x)).toBeCloseTo(0);
+    }
   });
 });
