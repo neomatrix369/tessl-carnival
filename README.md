@@ -121,7 +121,9 @@ session with a different carnival.
    where you want to go. Walk round the midway to see it from any side with
    **[** and **]**, tilt it between a straight-down and a side-on view with
    **-** and **=**, or drag with the right mouse button (or with Shift held).
-   Booths and people stay upright from every side. **0** puts it back.
+   Booths, tents, trees and the hedge turn with the ground and stay upright,
+   so from behind you see their backs, and signs still read the right way
+   round. **0** puts it back.
    Opening a game turns the midway back to its usual view first.
 
 Every merge to `main` redeploys your carnival, so your factory's work shows up

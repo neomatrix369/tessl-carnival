@@ -11,18 +11,25 @@ import {
   drawFloaters,
   drawFloodlight,
   drawFloodlightGlow,
-  drawFrontHedge,
   drawField,
   drawGroundLayer,
+  drawHedge,
   drawProp,
+  drawTree,
   drawWeather,
   drawWalker,
+  fieldTrees,
   floodlightBounds,
   groundBounds,
+  hedgeBounds,
+  hedgeFoot,
+  hedgePieces,
   HORIZON,
   label,
   PLAYER_LOOK,
   propBounds,
+  standing,
+  treeBounds,
   visitorLook,
   type Box,
   type Cloud,
@@ -38,6 +45,7 @@ import {
   boxThrough,
   DEFAULT_VIEW,
   easeToDefault,
+  facesViewer,
   facingOnScreen,
   inputOnPlane,
   invertMatrix,
@@ -125,6 +133,8 @@ const DRAG_TILT = 0.004;
 const DEVCON_URL =
   'https://tessl.io/devcon?utm_source=carnival&utm_medium=midway-billboard&utm_campaign=tessl-carnival';
 const MIN_QUALITY = 0.5;
+/** The tile direction out of the midway through its gate. */
+const FRONT: Point = { x: 0, y: 1 };
 const NO_WEATHER: WeatherLook = { rain: 0, snow: 0, drift: 0, wind: 0, fog: 0, lightning: false };
 const LIGHTS_OFF: FloodlightLook = { on: false, brightness: 0 };
 
@@ -139,16 +149,23 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
   const names = new Map(options.games.map((g) => [g.id, g.name]));
   const player = createWalker(returnTo ?? map.spawn);
   // Booths and scenery never move, so work out where each one stands once.
-  const scenery: { foot: Point; box: Box; booth?: BoothSlot; prop?: Prop; name: string }[] = [
+  // The box each is drawn in turns with the ground, so that's worked out as it's drawn.
+  const scenery: {
+    foot: Point;
+    bounds: () => Box;
+    booth?: BoothSlot;
+    prop?: Prop;
+    name: string;
+  }[] = [
     ...map.booths.map((booth) => ({
       foot: toScreen(booth.x + 1, booth.y + 1),
-      box: boothBounds(booth),
+      bounds: () => boothBounds(booth),
       booth,
       name: booth.gameId ? (names.get(booth.gameId) ?? booth.gameId) : 'Coming soon',
     })),
     ...map.props.map((prop) => ({
       foot: toScreen(prop.x + prop.w / 2, prop.y + prop.h / 2),
-      box: propBounds(prop),
+      bounds: () => propBounds(prop),
       prop,
       name: '',
     })),
@@ -156,7 +173,19 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
   const masts = floodlightSpots(map).map((spot) => ({
     spot,
     foot: toScreen(spot.x, spot.y),
-    box: floodlightBounds(spot),
+    bounds: () => floodlightBounds(spot),
+  }));
+  const trees = fieldTrees(map).map((spot) => ({
+    spot,
+    out: spot.out,
+    foot: toScreen(spot.x, spot.y),
+    bounds: () => treeBounds(spot),
+  }));
+  const hedges = hedgePieces(map).map((piece) => ({
+    piece,
+    out: piece.out,
+    foot: hedgeFoot(piece),
+    bounds: () => hedgeBounds(piece),
   }));
   const strolls = strollTiles(map);
   const visitors = createVisitors(map, 9, Math.random);
@@ -257,6 +286,9 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
 
   /** Where something standing on the ground at `foot` is drawn, as last drawn. */
   const stand = (foot: Point) => standMatrix(angle, toView, foot);
+  /** The box something standing at `foot` is drawn in, on screen, as last drawn. */
+  const shownBox = (foot: Point, bounds: () => Box) =>
+    boxThrough(stand(foot), standing(angle, toView, foot, bounds));
   /** Where a pointer is, in view pixels. */
   const toViewPoint = (event: PointerEvent): Point => {
     const box = canvas.getBoundingClientRect();
@@ -271,13 +303,12 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
   // they're drawn rather than on the ground.
   const boothAt = (point: Point) =>
     scenery
-      .filter((item) => item.booth && inside(point, boxThrough(stand(item.foot), item.box)))
+      .filter((item) => item.booth && inside(point, shownBox(item.foot, item.bounds)))
       .sort((a, b) => applyMatrix(toView, b.foot).y - applyMatrix(toView, a.foot).y)[0]?.booth;
 
   const billboardAt = (point: Point) =>
     scenery.some(
-      (item) =>
-        item.prop?.kind === 'billboard' && inside(point, boxThrough(stand(item.foot), item.box)),
+      (item) => item.prop?.kind === 'billboard' && inside(point, shownBox(item.foot, item.bounds)),
     );
 
   const walkToBooth = (booth: BoothSlot) => {
@@ -481,10 +512,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       }
     }
 
-    // Turned, the front hedge no longer stands in front of everything, so it
-    // lies with the rest of the ground.
     const turned = !isDefaultView(angle);
-    if (turned) drawFrontHedge(ctx, map);
 
     if (destination && player.path.length > 0) {
       const p = toScreen(Math.floor(destination.x) + 0.5, Math.floor(destination.y) + 0.5);
@@ -497,10 +525,11 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
     }
 
     // Everything standing on the ground is drawn upright, in view pixels,
-    // where its spot on the ground lands, nearest last.
+    // where its spot on the ground lands, nearest last. Its footprint turns
+    // with the ground (see `standing`).
     const height = standScale(angle.pitch);
     const depthOf = (foot: Point) => applyMatrix(m, foot).y;
-    const standing = (matrix: Matrix, paint: () => void) => {
+    const drawnAt = (matrix: Matrix, paint: () => void) => {
       ctx.setTransform(
         k * matrix.a,
         k * matrix.b,
@@ -542,47 +571,73 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
 
     type Drawable = { depth: number; box: Box; draw: () => void };
     const drawables: Drawable[] = [];
-    /** Adds something standing at `foot`, whose box in world pixels is `box`. */
-    const add = (foot: Point, box: Box, paint: () => void, fades = true, depth = depthOf(foot)) => {
+    // The hedge, and the trees out past it, on the sides of the midway that
+    // face away stand behind everything in it, and on the near sides in front.
+    const behind: Drawable[] = [];
+    const inFront: Drawable[] = [];
+    const side = (out: Point) => (facesViewer(m, out.x, out.y) ? inFront : behind);
+    /** Adds something standing at `foot`, whose box in world pixels `bounds` gives. */
+    const add = (
+      foot: Point,
+      bounds: () => Box,
+      paint: () => void,
+      fades = true,
+      into = drawables,
+      depth = depthOf(foot),
+    ) => {
       const matrix = stand(foot);
-      const shown = boxThrough(matrix, box);
+      const shown = boxThrough(matrix, standing(angle, m, foot, bounds));
       if (!onScreen(shown)) return;
-      drawables.push({
+      into.push({
         depth,
         box: shown,
-        draw: () => standing(matrix, () => (fades ? faded(shown, depth, paint) : paint())),
+        draw: () =>
+          drawnAt(matrix, () =>
+            standing(angle, m, foot, () => (fades ? faded(shown, depth, paint) : paint())),
+          ),
       });
     };
     for (const v of visitors) {
       const foot = toScreen(v.x, v.y);
       add(
         foot,
-        walkerBox(v),
+        () => walkerBox(v),
         () => drawWalker(ctx, onScreenWalker(v), dressed(visitorLook(v.look), v.look)),
         false,
       );
     }
     add(
       toScreen(player.x, player.y),
-      walkerBox(player),
+      () => walkerBox(player),
       () => drawWalker(ctx, onScreenWalker(player), dressed(PLAYER_LOOK, 0), true, t),
       false,
     );
-    for (const { foot, box, booth, prop, name } of scenery) {
+    for (const { foot, bounds, booth, prop, name } of scenery) {
       const paint = booth
         ? () => drawBooth(ctx, booth, name, t, booth === inReach)
         : () => drawProp(ctx, prop!, t);
-      add(foot, box, paint);
+      add(foot, bounds, paint);
     }
-    for (const { spot, foot, box } of masts)
-      add(foot, box, () => drawFloodlight(ctx, spot, lights.brightness));
-    // In the usual view the front hedge and the gate stand in front of
-    // everything; turned, the gate takes its place among the rest.
-    if (turned) add(archFoot(map), archBounds(map), () => drawArch(ctx, map, t));
-    drawables.sort((a, b) => a.depth - b.depth).forEach((d) => d.draw());
+    for (const { spot, foot, bounds } of masts)
+      add(foot, bounds, () => drawFloodlight(ctx, spot, lights.brightness));
+    for (const { spot, out, foot, bounds } of trees)
+      add(foot, bounds, () => drawTree(ctx, spot), true, side(out));
+    for (const { piece, out, foot, bounds } of hedges)
+      add(foot, bounds, () => drawHedge(ctx, piece), false, side(out));
+    // In the usual view the gate stands in front of everything; turned, it
+    // takes its place in the front hedge, wherever that is.
+    if (turned)
+      add(
+        archFoot(map),
+        () => archBounds(map),
+        () => drawArch(ctx, map, t),
+        true,
+        side(FRONT),
+      );
+    for (const layer of [behind, drawables, inFront])
+      layer.sort((a, b) => a.depth - b.depth).forEach((d) => d.draw());
     if (!turned) {
       toWorldPixels();
-      drawFrontHedge(ctx, map);
       const gate = boxThrough(m, archBounds(map));
       if (onScreen(gate)) faded(gate, Infinity, () => drawArch(ctx, map, t));
     }
@@ -592,7 +647,7 @@ export function startMidway(canvas: HTMLCanvasElement, options: MidwayOptions): 
       const p = applyMatrix(m, toScreen(x, y));
       return [p.x, p.y - z * height];
     });
-    for (const f of floaters) standing(stand(f), () => drawFloaters(ctx, [f]));
+    for (const f of floaters) drawnAt(stand(f), () => drawFloaters(ctx, [f]));
 
     // The light of the time of day and the season, over everything.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
