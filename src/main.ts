@@ -27,10 +27,12 @@ import { SEASONS, skyLook, TIMES_OF_DAY, type Season, type TimeOfDay } from './m
 import { WEATHER_NAMES, weatherLook } from './midway/weather';
 import type { BoothSlot } from './midway/world';
 import { carnivalLink, REPO_URL, shareLinks } from './share';
+import { followSocialBar } from './social-bar';
 
 declare const __BUILD_INFO__: BuildInfo;
 
 applyTheme();
+followSocialBar();
 
 const app = document.querySelector<HTMLElement>('#app')!;
 let stop: (() => void) | undefined;
